@@ -272,10 +272,31 @@ resource "aws_iam_role_policy" "reader_permissions" {
         Resource = ["${var.gold_bucket_arn}/*"]
       },
       {
+        # ListBucket lets S3 answer 404 (not 403) for objects that do not
+        # exist yet, so empty states (no backtest run this week) map to a
+        # readable "not found" instead of an opaque StorageError.
+        Sid      = "GoldList"
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = [var.gold_bucket_arn]
+      },
+      {
         Sid      = "StateTableRead"
         Effect   = "Allow"
         Action   = ["dynamodb:GetItem", "dynamodb:Query"]
         Resource = [var.state_table_arn]
+      },
+      {
+        # GET /prices reads the Alpaca keys from SSM at runtime; the
+        # GetParameter history is deliberately NOT granted (superseded
+        # credentials, mistakes.md QA-025).
+        Sid    = "AlpacaCredentialsRead"
+        Effect = "Allow"
+        Action = "ssm:GetParameter"
+        Resource = [
+          "arn:aws:ssm:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:parameter${var.alpaca_api_key_parameter}",
+          "arn:aws:ssm:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:parameter${var.alpaca_secret_key_parameter}",
+        ]
       },
     ]
   })
@@ -310,13 +331,15 @@ resource "aws_lambda_function" "reader" {
 
   environment {
     variables = {
-      CODE_VERSION      = var.code_version
-      CONFIG_DIR        = "/var/task"
-      BRONZE_BUCKET     = var.bronze_bucket_name
-      QUARANTINE_BUCKET = var.quarantine_bucket_name
-      SILVER_BUCKET     = var.silver_bucket_name
-      GOLD_BUCKET       = var.gold_bucket_name
-      STATE_TABLE       = var.state_table_name
+      CODE_VERSION                = var.code_version
+      CONFIG_DIR                  = "/var/task"
+      BRONZE_BUCKET               = var.bronze_bucket_name
+      QUARANTINE_BUCKET           = var.quarantine_bucket_name
+      SILVER_BUCKET               = var.silver_bucket_name
+      GOLD_BUCKET                 = var.gold_bucket_name
+      STATE_TABLE                 = var.state_table_name
+      ALPACA_API_KEY_PARAMETER    = var.alpaca_api_key_parameter
+      ALPACA_SECRET_KEY_PARAMETER = var.alpaca_secret_key_parameter
     }
   }
 
@@ -370,14 +393,17 @@ resource "aws_apigatewayv2_integration" "reader" {
   payload_format_version = "2.0"
 }
 
+# Read routes are PUBLIC on purpose (demo decision, 2026-11-24): the SPA
+# renders the live portfolio without authentication, and every read route
+# only exposes derived portfolio data, never credentials. POST /rebalance
+# keeps the JWT authorizer because it submits orders.
 resource "aws_apigatewayv2_route" "reader_get" {
-  for_each = toset(["/proposal", "/metrics", "/monitor", "/backtest"])
+  for_each = toset(["/proposal", "/metrics", "/monitor", "/backtest", "/prices"])
 
   api_id             = aws_apigatewayv2_api.reader.id
   route_key          = "GET ${each.key}"
   target             = "integrations/${aws_apigatewayv2_integration.reader.id}"
-  authorization_type = "JWT"
-  authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
+  authorization_type = "NONE"
 }
 
 resource "aws_apigatewayv2_stage" "default" {

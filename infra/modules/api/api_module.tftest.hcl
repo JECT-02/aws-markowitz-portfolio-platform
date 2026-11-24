@@ -74,19 +74,21 @@ run "reader_iam_is_least_privilege" {
   }
 }
 
-run "all_get_routes_require_jwt" {
+run "all_get_routes_are_public" {
   command = plan
 
   assert {
-    condition     = length(keys(aws_apigatewayv2_route.reader_get)) == 4
-    error_message = "Exactly the four reader routes must exist."
+    condition     = length(keys(aws_apigatewayv2_route.reader_get)) == 5
+    error_message = "Exactly the five reader routes must exist."
   }
 
+  # Demo decision (2026-11-24): the read routes are public so the SPA renders
+  # the portfolio without authentication; the order route stays JWT.
   assert {
     condition = alltrue([
-      for _, route in aws_apigatewayv2_route.reader_get : route.authorization_type == "JWT"
+      for _, route in aws_apigatewayv2_route.reader_get : route.authorization_type == "NONE"
     ])
-    error_message = "Every reader route must require the Cognito JWT authorizer."
+    error_message = "Every reader route must be public."
   }
 }
 
