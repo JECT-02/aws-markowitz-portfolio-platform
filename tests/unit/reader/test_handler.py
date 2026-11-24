@@ -11,6 +11,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from common.errors import BrokerError
+from reader.core.prices import PriceQuote
 from reader.handler import ReaderDependencies, build_dependencies, run_reader
 
 BUCKET = "gold-test"
@@ -202,3 +204,57 @@ def test_invalid_run_date_returns_400(environment: None) -> None:
 def test_empty_run_date_parameter_is_ignored(environment: None) -> None:
     response = run_reader(_event("GET /proposal", {"run_date": "  "}), _deps())
     assert response["statusCode"] == 200
+
+
+class _FakePriceFeed:
+    """Records the requested symbols and returns deterministic prices."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.requested: list[list[str]] = []
+        self._fail = fail
+
+    def fetch(self, symbols: list[str]) -> Any:
+        if self._fail:
+            raise BrokerError("alpaca latest trade request failed")
+        self.requested.append(list(symbols))
+        return PriceQuote(
+            prices={symbol: 100.0 + index for index, symbol in enumerate(symbols)},
+            as_of="2025-02-03T22:00:00+00:00",
+            feed="iex",
+        )
+
+
+def _deps_with_prices(feed: _FakePriceFeed) -> ReaderDependencies:
+    return ReaderDependencies(service=_deps().service, prices=feed)
+
+
+def test_get_prices_defaults_to_the_proposal_symbols(environment: None) -> None:
+    feed = _FakePriceFeed()
+    response = run_reader(_event("GET /prices"), _deps_with_prices(feed))
+    assert response["statusCode"] == 200
+    body = _body(response)
+    assert body["prices"] == {"QQQ": 100.0, "SPY": 101.0}
+    assert body["feed"] == "iex"
+    assert feed.requested == [["QQQ", "SPY"]]
+
+
+def test_get_prices_with_explicit_symbols(environment: None) -> None:
+    feed = _FakePriceFeed()
+    response = run_reader(_event("GET /prices", {"symbols": "spy, agg"}), _deps_with_prices(feed))
+    assert response["statusCode"] == 200
+    assert _body(response)["prices"] == {"SPY": 100.0, "AGG": 101.0}
+    assert feed.requested == [["SPY", "AGG"]]
+
+
+def test_get_prices_rejects_invalid_symbols(environment: None) -> None:
+    feed = _FakePriceFeed()
+    response = run_reader(_event("GET /prices", {"symbols": "SPY;DROP"}), _deps_with_prices(feed))
+    assert response["statusCode"] == 400
+    assert "invalid symbol" in _body(response)["message"]
+    assert feed.requested == []
+
+
+def test_get_prices_maps_broker_failure_to_502(environment: None) -> None:
+    response = run_reader(_event("GET /prices"), _deps_with_prices(_FakePriceFeed(fail=True)))
+    assert response["statusCode"] == 502
+    assert _body(response)["message"] == "price feed unavailable"

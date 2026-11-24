@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -10,13 +11,22 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
+from common.adapters.secrets import load_alpaca_credentials
 from common.config import RuntimeSettings, StorageSettings
 from common.env import load_env_file
-from common.errors import ConfigurationError, DataValidationError, NotFoundError, StorageError
+from common.errors import (
+    BrokerError,
+    ConfigurationError,
+    DataValidationError,
+    NotFoundError,
+    StorageError,
+)
 from common.logging import configure_logging, get_logger
+from common.secrets import SecretsSettings
 from common.storage import S3Storage
 from optimizer.core.models import Proposal
 from reader.core.models import BacktestReport, MonitorSnapshot
+from reader.core.prices import AlpacaPriceFeed, PriceQuote
 from reader.core.repository import (
     DynamoCurrentState,
     DynamoMonitorHistory,
@@ -33,11 +43,15 @@ _PROPOSAL_ROUTE = "GET /proposal"
 _METRICS_ROUTE = "GET /metrics"
 _MONITOR_ROUTE = "GET /monitor"
 _BACKTEST_ROUTE = "GET /backtest"
+_PRICES_ROUTE = "GET /prices"
+_SYMBOL_PATTERN = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
+_MAX_SYMBOLS = 30
 
 
 @dataclass(frozen=True)
 class ReaderDependencies:
     service: ReaderRunner
+    prices: PriceFeedRunner | None
 
 
 class ReaderRunner(Protocol):
@@ -50,6 +64,10 @@ class ReaderRunner(Protocol):
     def get_monitor(self) -> MonitorSnapshot: ...
 
     def get_backtest(self) -> BacktestReport: ...
+
+
+class PriceFeedRunner(Protocol):
+    def fetch(self, symbols: list[str]) -> PriceQuote: ...
 
 
 def handler(event: Mapping[str, Any], _context: object | None = None) -> dict[str, Any]:
@@ -78,6 +96,10 @@ def run_reader(event: Mapping[str, Any], deps: ReaderDependencies) -> dict[str, 
             payload = deps.service.get_monitor()
         elif route == _BACKTEST_ROUTE:
             payload = deps.service.get_backtest()
+        elif route == _PRICES_ROUTE:
+            if deps.prices is None:
+                return _response(503, {"message": "price feed not configured"})
+            payload = _get_prices(event, deps.service, deps.prices, run_date)
         else:
             raise NotFoundError(f"no route for {route}")
     except NotFoundError as exc:
@@ -87,6 +109,9 @@ def run_reader(event: Mapping[str, Any], deps: ReaderDependencies) -> dict[str, 
     except (StorageError, ConfigurationError):
         logger.exception("reader request failed", extra={"route": route})
         return _response(500, {"message": "internal error"})
+    except BrokerError:
+        logger.exception("price feed unavailable", extra={"route": route})
+        return _response(502, {"message": "price feed unavailable"})
     except Exception:
         logger.exception("unexpected reader failure", extra={"route": route})
         return _response(500, {"message": "internal error"})
@@ -106,7 +131,74 @@ def build_dependencies() -> ReaderDependencies:
         state=_build_state(runtime),
         monitor_history=_build_monitor_history(runtime),
     )
-    return ReaderDependencies(service=service)
+    return ReaderDependencies(service=service, prices=_build_price_feed(runtime))
+
+
+def _build_price_feed(runtime: RuntimeSettings) -> PriceFeedRunner | None:
+    """Build the Alpaca data-only price feed from the SSM credentials.
+
+    Data requests use the same keys as trading; no paper-url check applies
+    because no client here can submit orders (AGENTS.md 6 applies to the
+    executor's trading client, not to a read-only data feed). A deployment
+    without the SSM variables degrades gracefully: only GET /prices answers
+    503 while every other route keeps working.
+    """
+    try:
+        secrets = SecretsSettings.from_environment()
+    except ConfigurationError:
+        logger.warning(
+            "alpaca credential parameters not set, GET /prices disabled",
+        )
+        return None
+    credentials = load_alpaca_credentials(
+        api_key_parameter=secrets.api_key_parameter,
+        secret_key_parameter=secrets.secret_key_parameter,
+        region_name=runtime.aws_region,
+    )
+    return AlpacaPriceFeed(api_key=credentials.api_key, secret_key=credentials.secret_key)
+
+
+def _get_prices(
+    event: Mapping[str, Any], deps: ReaderRunner, feed: PriceFeedRunner, run_date: date | None
+) -> PriceQuote:
+    """Resolve the symbol list and fetch one latest price per symbol.
+
+    Without ``symbols`` the universe comes from the latest proposal weights,
+    so the demo always quotes the assets the optimizer actually uses; no
+    ticker list is hardcoded in the code (AGENTS.md section 3).
+    """
+    symbols = _parse_symbols(event.get("queryStringParameters"))
+    if symbols is None:
+        proposal = deps.get_proposal(run_date)
+        symbols = sorted(proposal.weights)
+        if not symbols:
+            raise NotFoundError("no proposal is available to derive symbols from")
+    return feed.fetch(symbols)
+
+
+def _parse_symbols(parameters: Mapping[str, Any] | None) -> list[str] | None:
+    """Validate an optional comma-separated symbol list.
+
+    Returns None when absent so the caller can fall back to the proposal
+    universe; raises DataValidationError on malformed input.
+    """
+    if parameters is None:
+        return None
+    raw = parameters.get("symbols")
+    if raw is None or not str(raw).strip():
+        return None
+    symbols: list[str] = []
+    for token in str(raw).split(","):
+        symbol = token.strip().upper()
+        if not _SYMBOL_PATTERN.match(symbol):
+            raise DataValidationError(f"invalid symbol: {token.strip()!r}")
+        if symbol not in symbols:
+            symbols.append(symbol)
+    if not symbols:
+        raise DataValidationError("symbols must not be empty")
+    if len(symbols) > _MAX_SYMBOLS:
+        raise DataValidationError(f"symbols must have at most {_MAX_SYMBOLS} entries")
+    return symbols
 
 
 def _build_state(runtime: RuntimeSettings) -> StateReader | None:
