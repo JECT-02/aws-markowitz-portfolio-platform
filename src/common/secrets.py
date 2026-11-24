@@ -60,6 +60,6 @@ class SecretsSettings:
     def from_environment(cls, environ: Mapping[str, str] | None = None) -> SecretsSettings:
         source = os.environ if environ is None else environ
         return cls(
-            api_key_parameter=require_variable(source, "ALPACA_API_KEY_PARAM"),
-            secret_key_parameter=require_variable(source, "ALPACA_SECRET_KEY_PARAM"),
+            api_key_parameter=require_variable(source, "ALPACA_API_KEY_PARAMETER"),
+            secret_key_parameter=require_variable(source, "ALPACA_SECRET_KEY_PARAMETER"),
         )

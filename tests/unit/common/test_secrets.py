@@ -52,8 +52,8 @@ def test_provider_rejects_empty_values() -> None:
 def test_settings_require_parameter_names() -> None:
     settings = SecretsSettings.from_environment(
         {
-            "ALPACA_API_KEY_PARAM": "/portfolio/alpaca/key",
-            "ALPACA_SECRET_KEY_PARAM": "/portfolio/alpaca/secret",
+            "ALPACA_API_KEY_PARAMETER": "/portfolio/alpaca/key",
+            "ALPACA_SECRET_KEY_PARAMETER": "/portfolio/alpaca/secret",
         }
     )
     assert settings.api_key_parameter == "/portfolio/alpaca/key"
