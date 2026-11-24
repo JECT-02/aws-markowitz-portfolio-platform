@@ -225,6 +225,29 @@ data "aws_iam_policy_document" "sfn" {
     actions   = ["sns:Publish"]
     resources = [var.notifications_topic_arn]
   }
+
+  # Step Functions execution logging requires these CloudWatch Logs
+  # delivery actions on Resource "*": CreateLogDelivery and friends do not
+  # support resource-level permissions (docs.aws.amazon.com/step-functions/
+  # latest/dg/cw-logs.html, verified 2026-11-24). Documented exception to
+  # the no-wildcard-resources rule of AGENTS.md 11.2.
+  statement {
+    sid    = "SendExecutionLogs"
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogDelivery",
+      "logs:CreateLogStream",
+      "logs:GetLogDelivery",
+      "logs:UpdateLogDelivery",
+      "logs:DeleteLogDelivery",
+      "logs:ListLogDeliveries",
+      "logs:PutLogEvents",
+      "logs:PutResourcePolicy",
+      "logs:DescribeResourcePolicies",
+      "logs:DescribeLogGroups",
+    ]
+    resources = ["*"]
+  }
 }
 
 resource "aws_iam_role_policy" "sfn" {

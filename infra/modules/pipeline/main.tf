@@ -480,20 +480,25 @@ resource "aws_lambda_function" "pipeline" {
         CONFIG_DIR   = "/var/task/config"
       },
       each.key == "ingest" ? {
-        BRONZE_BUCKET           = var.bronze_bucket_name
-        QUARANTINE_BUCKET       = var.quarantine_bucket_name
-        ALPACA_API_KEY_PARAM    = var.alpaca_api_key_parameter
-        ALPACA_SECRET_KEY_PARAM = var.alpaca_secret_key_parameter
+        BRONZE_BUCKET               = var.bronze_bucket_name
+        QUARANTINE_BUCKET           = var.quarantine_bucket_name
+        SILVER_BUCKET               = var.silver_bucket_name
+        GOLD_BUCKET                 = var.gold_bucket_name
+        ALPACA_API_KEY_PARAMETER    = var.alpaca_api_key_parameter
+        ALPACA_SECRET_KEY_PARAMETER = var.alpaca_secret_key_parameter
       } : {},
       each.key == "clean" ? {
-        BRONZE_BUCKET = var.bronze_bucket_name
-        SILVER_BUCKET = var.silver_bucket_name
+        BRONZE_BUCKET     = var.bronze_bucket_name
+        QUARANTINE_BUCKET = var.quarantine_bucket_name
+        SILVER_BUCKET     = var.silver_bucket_name
+        GOLD_BUCKET       = var.gold_bucket_name
       } : {},
       each.key == "optimizer" ? {
-        BRONZE_BUCKET = var.bronze_bucket_name
-        SILVER_BUCKET = var.silver_bucket_name
-        GOLD_BUCKET   = var.gold_bucket_name
-        STATE_TABLE   = var.state_table_name
+        BRONZE_BUCKET     = var.bronze_bucket_name
+        QUARANTINE_BUCKET = var.quarantine_bucket_name
+        SILVER_BUCKET     = var.silver_bucket_name
+        GOLD_BUCKET       = var.gold_bucket_name
+        STATE_TABLE       = var.state_table_name
       } : {},
       each.key == "monitor" ? {
         BRONZE_BUCKET               = var.bronze_bucket_name
