@@ -195,10 +195,43 @@ resource "aws_iam_role_policy" "logs" {
   policy = data.aws_iam_policy_document.logs.json
 }
 
+# The permissions policy uses aws_iam_policy_document instead of
+# jsonencode(): with provider 5.100 the jsonencode form was serialized as
+# an EMPTY policy document on PutRolePolicy (verified with TF_LOG,
+# 2026-11-24), while data-source policies are sent correctly.
+data "aws_iam_policy_document" "permissions" {
+  statement {
+    sid     = "SilverRead"
+    effect  = "Allow"
+    actions = ["s3:GetObject", "s3:ListBucket"]
+    resources = [
+      var.silver_bucket_arn,
+      "${var.silver_bucket_arn}/*",
+    ]
+  }
+
+  statement {
+    sid     = "GoldReadWrite"
+    effect  = "Allow"
+    actions = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"]
+    resources = [
+      var.gold_bucket_arn,
+      "${var.gold_bucket_arn}/*",
+    ]
+  }
+
+  statement {
+    sid       = "WriteOwnDeadLetterQueue"
+    effect    = "Allow"
+    actions   = ["sqs:SendMessage", "sqs:GetQueueAttributes"]
+    resources = [var.dlq_arn]
+  }
+}
+
 resource "aws_iam_role_policy" "permissions" {
   name   = "permissions"
   role   = aws_iam_role.backtest.id
-  policy = jsonencode(local.permissions_policy)
+  policy = data.aws_iam_policy_document.permissions.json
 }
 
 data "aws_region" "current" {}
