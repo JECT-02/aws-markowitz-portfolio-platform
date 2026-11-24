@@ -18,7 +18,7 @@ locals {
     bronze = {
       versioned       = true
       expiration_days = null
-      description     = "raw JSON responses (immutable source of truth)"
+      description     = "raw JSON responses - immutable source of truth"
     }
     quarantine = {
       versioned       = false
@@ -28,12 +28,12 @@ locals {
     silver = {
       versioned       = false
       expiration_days = var.lakehouse_expiration_days
-      description     = "clean log returns (Parquet+Snappy); must outlive the backtest history window"
+      description     = "clean log returns Parquet+Snappy - must outlive the backtest history window"
     }
     gold = {
       versioned       = false
       expiration_days = var.lakehouse_expiration_days
-      description     = "served artifacts (w*, metrics, latest.json)"
+      description     = "served artifacts - w-star metrics latest.json"
     }
   }
 
@@ -271,8 +271,23 @@ resource "aws_sns_topic_policy" "enforce_tls" {
         Sid       = "DenyInsecureTransport"
         Effect    = "Deny"
         Principal = "*"
-        Action    = "sns:*"
-        Resource  = aws_sns_topic.notifications.arn
+        # SNS topic policies reject the "sns:*" wildcard: only the actions
+        # documented as valid are accepted (sns-access-policy-language
+        # reference, verified 2026-11-24).
+        Action = [
+          "sns:AddPermission",
+          "sns:DeleteTopic",
+          "sns:GetDataProtectionPolicy",
+          "sns:GetTopicAttributes",
+          "sns:ListSubscriptionsByTopic",
+          "sns:ListTagsForResource",
+          "sns:Publish",
+          "sns:PutDataProtectionPolicy",
+          "sns:RemovePermission",
+          "sns:SetTopicAttributes",
+          "sns:Subscribe",
+        ]
+        Resource = aws_sns_topic.notifications.arn
         Condition = {
           Bool = { "aws:SecureTransport" = "false" }
         }
