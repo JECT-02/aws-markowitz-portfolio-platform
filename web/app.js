@@ -1,11 +1,16 @@
-const STORAGE_KEYS = {
-  verifier: "spa_code_verifier",
-  oauthState: "spa_oauth_state",
-  accessToken: "spa_access_token",
-  refreshToken: "spa_refresh_token",
+// Demo SPA — el veredicto del modelo manda: mejora esperada al adoptar w*
+// (deltas vs asignación actual y vs SPY), señalización cromática del drift,
+// y el portafolio demo valorado con precios reales de Alpaca. Los holdings
+// son simulados (cantidades fijas); precios y pesos vienen de la Reader API.
+
+const DEMO_HOLDINGS = {
+  AGG: 90, EEM: 120, EFA: 80, GLD: 60, IWM: 55,
+  LQD: 70, QQQ: 40, SPY: 30, TLT: 75, VNQ: 85,
 };
 
-const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const REBALANCE_L1_THRESHOLD = 0.1;
+// Deltas por debajo de esto son "sin cambio material": color neutro.
+const DELTA_EPSILON = 0.002;
 
 function showError(text) {
   const message = document.getElementById("message");
@@ -21,15 +26,14 @@ function showInfo(text) {
   message.hidden = false;
 }
 
-function formatPercent(value) {
+function formatPercent(value, digits = 1) {
   if (value === null || value === undefined) {
     return "n/a";
   }
-  return `${(value * 100).toFixed(1)}%`;
+  const pct = (value * 100).toFixed(digits);
+  return `${value > 0 ? "+" : ""}${pct}%`;
 }
 
-// Optional metrics (Sortino, Calmar) are null when undefined for the period;
-// null must render as "n/a", never reach toFixed (mistakes.md QA-009).
 function formatNumber(value, digits = 4) {
   if (value === null || value === undefined) {
     return "n/a";
@@ -37,112 +41,22 @@ function formatNumber(value, digits = 4) {
   return Number(value).toFixed(digits);
 }
 
+function formatUsd(value) {
+  return `$${Number(value).toLocaleString("es-CO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 function formatDateTime(value) {
   if (!value) {
     return "n/a";
   }
-  return new Date(value).toLocaleString();
-}
-
-function randomVerifier() {
-  const bytes = new Uint8Array(64);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => BASE64URL[byte & 0x3f]).join("");
-}
-
-async function sha256Base64Url(text) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  const bytes = new Uint8Array(digest);
-  return btoa(String.fromCharCode(...bytes))
-    .replaceAll("=", "")
-    .replaceAll("+", "-")
-    .replaceAll("/", "_");
-}
-
-async function startLogin() {
-  const config = window.SPA_CONFIG;
-  const verifier = randomVerifier();
-  const state = randomVerifier();
-  sessionStorage.setItem(STORAGE_KEYS.verifier, verifier);
-  // The OAuth state parameter defends the redirect against login CSRF; PKCE
-  // alone does not cover it (mistakes.md QA-031).
-  sessionStorage.setItem(STORAGE_KEYS.oauthState, state);
-  const challenge = await sha256Base64Url(verifier);
-  const redirectUri = window.location.origin;
-  const params = new URLSearchParams({
-    response_type: "code",
-    client_id: config.clientId,
-    redirect_uri: redirectUri,
-    scope: "openid email profile",
-    state: state,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-  });
-  window.location.assign(`${config.cognitoDomain}/oauth2/authorize?${params}`);
-}
-
-async function exchangeCode(code, returnedState) {
-  const config = window.SPA_CONFIG;
-  const expectedState = sessionStorage.getItem(STORAGE_KEYS.oauthState);
-  sessionStorage.removeItem(STORAGE_KEYS.oauthState);
-  if (!expectedState || expectedState !== returnedState) {
-    throw new Error("oauth state mismatch");
-  }
-  const verifier = sessionStorage.getItem(STORAGE_KEYS.verifier);
-  if (!verifier) {
-    throw new Error("missing code verifier");
-  }
-  const response = await fetch(`${config.cognitoDomain}/oauth2/token`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "authorization_code",
-      client_id: config.clientId,
-      redirect_uri: window.location.origin,
-      code: code,
-      code_verifier: verifier,
-    }),
-  });
-  if (!response.ok) {
-    throw new Error("token exchange failed");
-  }
-  const tokens = await response.json();
-  sessionStorage.setItem(STORAGE_KEYS.accessToken, tokens.access_token);
-  sessionStorage.setItem(STORAGE_KEYS.refreshToken, tokens.refresh_token);
-  sessionStorage.removeItem(STORAGE_KEYS.verifier);
-}
-
-function signOut() {
-  sessionStorage.removeItem(STORAGE_KEYS.accessToken);
-  sessionStorage.removeItem(STORAGE_KEYS.refreshToken);
-  const params = new URLSearchParams({
-    client_id: window.SPA_CONFIG.clientId,
-    logout_uri: window.location.origin,
-  });
-  window.location.assign(`${window.SPA_CONFIG.cognitoDomain}/logout?${params}`);
+  return new Date(value).toLocaleString("es-CO");
 }
 
 async function apiGet(path) {
-  const token = sessionStorage.getItem(STORAGE_KEYS.accessToken);
-  if (!token) {
-    return null;
-  }
-  let response = await fetch(`${window.SPA_CONFIG.apiEndpoint}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (response.status === 401) {
-    // The access token expires after one hour; try the refresh token once
-    // (N-06) before treating the session as expired.
-    if (await refreshAccessToken()) {
-      response = await fetch(`${window.SPA_CONFIG.apiEndpoint}${path}`, {
-        headers: { Authorization: `Bearer ${sessionStorage.getItem(STORAGE_KEYS.accessToken)}` },
-      });
-    }
-  }
-  if (response.status === 401) {
-    sessionStorage.removeItem(STORAGE_KEYS.accessToken);
-    return null;
-  }
+  const response = await fetch(`${window.SPA_CONFIG.apiEndpoint}${path}`);
   if (response.status === 404) {
     const body = await response.json();
     return { notFound: true, message: body.message };
@@ -151,32 +65,6 @@ async function apiGet(path) {
     throw new Error(`request to ${path} failed with status ${response.status}`);
   }
   return response.json();
-}
-
-async function refreshAccessToken() {
-  const refreshToken = sessionStorage.getItem(STORAGE_KEYS.refreshToken);
-  if (!refreshToken) {
-    return false;
-  }
-  try {
-    const response = await fetch(`${window.SPA_CONFIG.cognitoDomain}/oauth2/token`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        client_id: window.SPA_CONFIG.clientId,
-        refresh_token: refreshToken,
-      }),
-    });
-    if (!response.ok) {
-      return false;
-    }
-    const tokens = await response.json();
-    sessionStorage.setItem(STORAGE_KEYS.accessToken, tokens.access_token);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function summarize(element, fields) {
@@ -191,57 +79,237 @@ function summarize(element, fields) {
   }
 }
 
-function renderWeights(weights, actualWeights, status) {
-  const symbols = Object.keys(weights);
-  const traceProposed = {
-    type: "bar",
-    name: "Proposed",
-    x: symbols,
-    y: symbols.map((symbol) => weights[symbol]),
-    marker: { color: "#4c8dff" },
+function setDelta(id, delta, betterWhenHigher) {
+  const node = document.getElementById(id);
+  node.innerHTML = "";
+  node.classList.remove("up", "down", "flat");
+  if (delta === null || delta === undefined || !Number.isFinite(delta)) {
+    node.textContent = "n/a";
+    return;
+  }
+  const material = Math.abs(delta) > DELTA_EPSILON;
+  const improves = betterWhenHigher ? delta > 0 : delta < 0;
+  if (!material) {
+    node.textContent = "≈ 0";
+    node.classList.add("flat");
+  } else {
+    node.textContent = formatPercent(delta, 2);
+    node.classList.add(improves ? "up" : "down");
+  }
+}
+
+// --- Veredicto -----------------------------------------------------------------
+
+// El "portafolio actual" del demo son los holdings simulados valorados con
+// precios reales; el drift que se juzga es el de ese portafolio contra w*.
+// El drift de la cuenta paper REAL (cuenta vacía → 100%) se muestra en
+// "Operación" como contexto de la arquitectura, nunca como veredicto.
+function computeDemoPortfolio(prices, targetWeights) {
+  const { rows, total } = renderPortfolioHoldings(DEMO_HOLDINGS, prices.prices);
+  const weightsActual = {};
+  for (const row of rows) {
+    if (row.value !== null && total > 0) {
+      weightsActual[row.symbol] = row.value / total;
+    }
+  }
+  const driftL1 = Object.keys(targetWeights).reduce(
+    (sum, symbol) =>
+      sum + Math.abs((targetWeights[symbol] ?? 0) - (weightsActual[symbol] ?? 0)),
+    0
+  );
+  return { rows, total, weightsActual, driftL1 };
+}
+
+// La mejora esperada del modelo: métricas de w* frente a la asignación actual
+// (proxy 1/N cuando el estado real aún no existe) y frente a SPY.
+function renderVerdict(proposal, demoDrift) {
+  const line = document.getElementById("verdict-line");
+  line.innerHTML = "";
+  line.classList.remove("alert");
+  if (!proposal || proposal.notFound) {
+    line.textContent = "Sin propuesta todavía: el pipeline corre a las 16:30 ET de días de mercado.";
+    return;
+  }
+  const metrics = proposal.metrics ?? {};
+  const optimizer = metrics.optimizer;
+  if (!optimizer) {
+    line.textContent = "La propuesta no incluye métricas comparables todavía.";
+    return;
+  }
+  const current = metrics.equal_weight;
+  const spy = metrics.spy;
+  if (current) {
+    setDelta("delta-sharpe", optimizer.sharpe_ratio - current.sharpe_ratio, true);
+    setDelta("delta-return", optimizer.annualized_return - current.annualized_return, true);
+    setDelta("delta-vol", optimizer.annualized_volatility - current.annualized_volatility, false);
+  } else {
+    setDelta("delta-sharpe", null);
+    setDelta("delta-return", null);
+    setDelta("delta-vol", null);
+  }
+  if (spy) {
+    setDelta("delta-spy", optimizer.sharpe_ratio - spy.sharpe_ratio, true);
+  } else {
+    setDelta("delta-spy", null);
+  }
+
+  const meta = proposal.metadata ?? {};
+  if (demoDrift !== null && demoDrift > REBALANCE_L1_THRESHOLD) {
+    line.classList.add("alert");
+    line.textContent =
+      `El modelo dice: REBALANCEAR tu portafolio demo · drift ${formatPercent(demoDrift, 1)} ` +
+      `> 0.10 · objetivo ${meta.run_date ?? "n/a"}`;
+  } else if (demoDrift !== null) {
+    line.textContent =
+      `El modelo dice: mantener · drift ${formatPercent(demoDrift, 1)} ≤ 0.10 · ` +
+      `objetivo ${meta.run_date ?? "n/a"}`;
+  } else {
+    line.textContent = `Sin drift calculable · objetivo ${meta.run_date ?? "n/a"}`;
+  }
+}
+
+// --- Portafolio en vivo -----------------------------------------------------------
+
+function renderPortfolioHoldings(holdings, priceMap) {
+  const container = document.getElementById("holdings");
+  const symbols = Object.keys(holdings);
+  const rows = symbols.map((symbol) => {
+    const price = priceMap[symbol];
+    const value = price !== undefined ? holdings[symbol] * price : null;
+    return { symbol, quantity: holdings[symbol], price, value };
+  });
+  const total = rows.reduce((sum, row) => sum + (row.value ?? 0), 0);
+  const table = document.createElement("table");
+  const headerRow = document.createElement("tr");
+  for (const label of ["Símbolo", "Cantidad", "Precio", "Valor", "Peso"]) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    headerRow.appendChild(th);
+  }
+  table.appendChild(headerRow);
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    const weight = row.value !== null && total > 0 ? row.value / total : null;
+    for (const value of [
+      row.symbol,
+      String(row.quantity),
+      row.price === undefined ? "n/a" : formatUsd(row.price),
+      row.value === null ? "n/a" : formatUsd(row.value),
+      weight === null ? "n/a" : formatPercent(weight),
+    ]) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.appendChild(td);
+    }
+    table.appendChild(tr);
+  }
+  container.innerHTML = "";
+  container.appendChild(table);
+  return { rows, total };
+}
+
+function _layout(height) {
+  return {
+    height,
+    margin: { t: 10, b: 30, l: 40, r: 10 },
+    paper_bgcolor: "rgba(0,0,0,0)",
+    plot_bgcolor: "rgba(0,0,0,0)",
+    font: { color: "#e8edf4" },
   };
-  const traceActual = {
-    type: "bar",
-    name: "Actual",
-    x: symbols,
-    y: symbols.map((symbol) => actualWeights[symbol] ?? 0),
-    marker: { color: "#93a1b4" },
-  };
+}
+
+function _config() {
+  return { responsive: true, displayModeBar: false };
+}
+
+function renderPortfolioChart(weightsActual, weightsTarget) {
+  const symbols = Object.keys(weightsTarget);
   Plotly.newPlot(
-    "weights-chart",
-    [traceProposed, traceActual],
-    {
-      barmode: "group",
-      height: 320,
-      margin: { t: 10, b: 30, l: 40, r: 10 },
-      paper_bgcolor: "rgba(0,0,0,0)",
-      plot_bgcolor: "rgba(0,0,0,0)",
-      font: { color: "#e8edf4" },
-    },
-    { responsive: true, displayModeBar: false }
+    "portfolio-chart",
+    [
+      {
+        type: "bar",
+        name: "Actual (holdings × precios)",
+        x: symbols,
+        y: symbols.map((symbol) => weightsActual[symbol] ?? 0),
+        marker: { color: "#4c8dff" },
+      },
+      {
+        type: "bar",
+        name: "Objetivo del optimizador",
+        x: symbols,
+        y: symbols.map((symbol) => weightsTarget[symbol] ?? 0),
+        marker: { color: "#93a1b4" },
+      },
+    ],
+    { ..._layout(300), barmode: "group" },
+    _config()
   );
 }
 
-function renderMetrics(metrics) {
+function renderPortfolio(prices, demo, targetWeights, proposalId) {
+  document.getElementById("portfolio").hidden = false;
+  const verdictText =
+    demo.driftL1 > REBALANCE_L1_THRESHOLD
+      ? "revisar: tu portafolio demo se alejó del objetivo (> 0.10)"
+      : "no requerido (≤ 0.10)";
+  summarize(document.getElementById("portfolio-summary"), [
+    ["Valor", formatUsd(demo.total)],
+    ["Drift vs w*", formatPercent(demo.driftL1, 1)],
+    ["Rebalanceo", verdictText],
+    ["Objetivo de", proposalId ?? "fallback 1/N"],
+    ["Precios", `${prices.feed} · ${formatDateTime(prices.as_of)}`],
+  ]);
+  renderPortfolioChart(demo.weightsActual, targetWeights);
+}
+
+// --- Propuesta y métricas ------------------------------------------------------------
+
+function renderWeights(weights, actualWeights) {
+  const symbols = Object.keys(weights);
+  Plotly.newPlot(
+    "weights-chart",
+    [
+      {
+        type: "bar",
+        name: "Propuesto (w*)",
+        x: symbols,
+        y: symbols.map((symbol) => weights[symbol]),
+        marker: { color: "#4c8dff" },
+      },
+      {
+        type: "bar",
+        name: "Actual",
+        x: symbols,
+        y: symbols.map((symbol) => actualWeights[symbol] ?? 0),
+        marker: { color: "#93a1b4" },
+      },
+    ],
+    { ..._layout(300), barmode: "group" },
+    _config()
+  );
+}
+
+function renderMetrics(metrics, currentProxy) {
   const container = document.getElementById("metrics");
-  const names = Object.keys(metrics);
-  if (names.length === 0) {
-    container.innerHTML = "<p>No metrics available yet.</p>";
-    return;
-  }
   const columns = [
-    ["annualized_return", "Annualized return"],
-    ["annualized_volatility", "Annualized volatility"],
+    ["annualized_return", "Retorno an."],
+    ["annualized_volatility", "Volatilidad an."],
     ["sharpe_ratio", "Sharpe"],
     ["sortino_ratio", "Sortino"],
-    ["max_drawdown", "Max drawdown"],
+    ["max_drawdown", "Drawdown máx."],
     ["calmar_ratio", "Calmar"],
     ["herfindahl_index", "Herfindahl"],
   ];
+  const names = Object.keys(metrics);
+  if (names.length === 0) {
+    container.innerHTML = "<p>No hay métricas todavía.</p>";
+    return;
+  }
   const table = document.createElement("table");
   const headerRow = document.createElement("tr");
   const nameHeader = document.createElement("th");
-  nameHeader.textContent = "Allocation";
+  nameHeader.textContent = "Asignación";
   headerRow.appendChild(nameHeader);
   for (const [, label] of columns) {
     const th = document.createElement("th");
@@ -251,8 +319,11 @@ function renderMetrics(metrics) {
   table.appendChild(headerRow);
   for (const name of names) {
     const row = document.createElement("tr");
+    if (name === "optimizer") {
+      row.classList.add("row-optimizer");
+    }
     const cell = document.createElement("td");
-    cell.textContent = name;
+    cell.textContent = name === currentProxy ? `${name} (actual)` : name;
     row.appendChild(cell);
     for (const [field] of columns) {
       const td = document.createElement("td");
@@ -265,159 +336,100 @@ function renderMetrics(metrics) {
   container.appendChild(table);
 }
 
-function renderProposal(proposal) {
-  document.getElementById("proposal").hidden = false;
-  summarize(document.getElementById("proposal-summary"), [
-    ["Proposal", proposal.proposal_id],
-    ["Run date", proposal.run_date],
-    ["Status", proposal.status],
-    ["Drift (L1)", formatPercent(proposal.drift_l1)],
-    ["Rebalance", proposal.rebalance_required ? "required" : "not required"],
-    ["Window", `${proposal.window_days} days`],
-    ["Prices ref", proposal.prices_ref],
-    ["Created", formatDateTime(proposal.created_at)],
-  ]);
-  renderWeights(proposal.weights, proposal.actual_weights, proposal.status);
-  renderMetrics(proposal.metrics);
-  const excluded = Object.entries(proposal.excluded);
-  if (excluded.length > 0) {
-    showInfo(`Excluded assets: ${excluded.map(([symbol, reason]) => `${symbol} (${reason})`).join(", ")}`);
-  }
+// --- Operación (lazos en una línea) ------------------------------------------------------
+
+function renderOps(proposal, monitor, backtest) {
+  const list = document.getElementById("ops-stats");
+  list.innerHTML = "";
+  const add = (label, value) => {
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = label;
+    dd.textContent = value;
+    list.appendChild(dt);
+    list.appendChild(dd);
+  };
+  const meta = proposal && !proposal.notFound ? proposal.metadata ?? {} : null;
+  add("Último pipeline", meta ? (meta.run_date ?? "n/a") : "sin corridas");
+  add("Ingest (Alpaca)", meta ? formatDateTime(meta.fetched_at) : "—");
+  add(
+    "Monitor (15 min)",
+    monitor && !monitor.notFound
+      ? formatDateTime(monitor.monitor_updated_at)
+      : "con mercado abierto"
+  );
+  add(
+    "Backtest semanal",
+    backtest && !backtest.notFound
+      ? `generado ${formatDateTime(backtest.generated_at)}`
+      : "corre sábados 08:00 ET"
+  );
+  add(
+    "Reconciliado",
+    monitor && !monitor.notFound ? formatDateTime(monitor.reconciled_at) : "—"
+  );
+  const realDrift =
+    monitor && !monitor.notFound ? monitor.live_drift_l1 ?? monitor.drift_l1 : null;
+  add(
+    "Drift cuenta paper real",
+    realDrift === null || realDrift === undefined
+      ? "—"
+      : `${formatPercent(realDrift, 0)} (cuenta sin posiciones)`
+  );
 }
 
-function renderMonitor(snapshot) {
-  document.getElementById("monitor").hidden = false;
-  // The fast loop's live observation (real portfolio) takes precedence over
-  // the proposal snapshot values (N-06).
-  const liveWeights = snapshot.live_weights ?? snapshot.weights;
-  const liveDrift = snapshot.live_drift_l1 ?? snapshot.drift_l1;
-  summarize(document.getElementById("monitor-summary"), [
-    ["Weights", Object.keys(liveWeights).length + " assets"],
-    ["Drift (L1)", formatPercent(liveDrift)],
-    ["Reconciled", formatDateTime(snapshot.reconciled_at)],
-    ["Monitor updated", formatDateTime(snapshot.monitor_updated_at)],
-    ["From proposal", snapshot.proposal_id],
-  ]);
-}
-
-function renderBacktest(report) {
-  const section = document.getElementById("backtest");
-  section.hidden = false;
-  if (report.notFound) {
-    document.getElementById("backtest-summary").textContent =
-      report.message || "No backtest report is available yet.";
-    return;
-  }
-  const selected = report.selected;
-  summarize(document.getElementById("backtest-summary"), [
-    ["Run date", report.metadata.run_date],
-    ["Generated", formatDateTime(report.generated_at)],
-    ["Gamma", formatNumber(selected.gamma)],
-    ["Transaction cost lambda", formatNumber(selected.transaction_cost_lambda)],
-    ["Shrinkage alpha", formatNumber(selected.alpha)],
-    ["Window", `${selected.window_days} days`],
-    ["Validation Sharpe", formatNumber(selected.validation_sharpe)],
-  ]);
-  renderBacktestComparison(report.comparison);
-}
-
-function renderBacktestComparison(rows) {
-  const container = document.getElementById("backtest-comparison");
-  const headers = [
-    "Allocation",
-    "In-sample Sharpe",
-    "Out-of-sample Sharpe",
-    "Out-of-sample annualized return",
-    "Out-of-sample max drawdown",
-  ];
-  const table = document.createElement("table");
-  const headerRow = document.createElement("tr");
-  for (const label of headers) {
-    const th = document.createElement("th");
-    th.textContent = label;
-    headerRow.appendChild(th);
-  }
-  table.appendChild(headerRow);
-  for (const entry of rows) {
-    const row = document.createElement("tr");
-    const values = [
-      entry.mode,
-      formatNumber(entry.in_sample_sharpe),
-      formatNumber(entry.out_of_sample_sharpe),
-      formatPercent(entry.out_of_sample_annualized_return),
-      formatPercent(entry.out_of_sample_max_drawdown),
-    ];
-    for (const value of values) {
-      const td = document.createElement("td");
-      td.textContent = value;
-      row.appendChild(td);
-    }
-    table.appendChild(row);
-  }
-  container.innerHTML = "";
-  container.appendChild(table);
-}
-
-function setSessionState(loggedIn) {
-  document.getElementById("login").hidden = loggedIn;
-  document.getElementById("logout").hidden = !loggedIn;
-}
+// --- Orquestación ---------------------------------------------------------------------
 
 async function main() {
-  const loginButton = document.getElementById("login");
-  const logoutButton = document.getElementById("logout");
-  const params = new URLSearchParams(window.location.search);
-  const code = params.get("code");
-  const token = sessionStorage.getItem(STORAGE_KEYS.accessToken);
+  // allSettled: un endpoint caído o sin datos no apaga el resto de la página.
+  const [proposal, monitor, backtest, prices] = await Promise.allSettled([
+    apiGet("/proposal"),
+    apiGet("/monitor"),
+    apiGet("/backtest"),
+    apiGet("/prices"),
+  ]);
+  const value = (result) =>
+    result.status === "fulfilled" ? result.value : { notFound: true };
 
-  if (code && !token) {
-    try {
-      await exchangeCode(code, params.get("state"));
-      window.history.replaceState({}, "", window.location.pathname);
-    } catch (error) {
-      showError("Sign in failed. Please try again.");
-      console.log("token exchange error", error.message);
-    }
-  }
+  const proposalValue = value(proposal);
+  const monitorValue = value(monitor);
+  const backtestValue = value(backtest);
+  const pricesValue = value(prices);
 
-  const accessToken = sessionStorage.getItem(STORAGE_KEYS.accessToken);
-  if (!accessToken) {
-    setSessionState(false);
-    showInfo("Sign in to view your portfolio.");
-    loginButton.addEventListener("click", startLogin);
-    return;
-  }
-  setSessionState(true);
-  logoutButton.addEventListener("click", signOut);
-  loginButton.removeEventListener("click", startLogin);
+  renderVerdict(proposalValue);
+  renderOps(proposalValue, monitorValue, backtestValue);
 
-  try {
-    const [proposal, monitor, backtest] = await Promise.all([
-      apiGet("/proposal"),
-      apiGet("/monitor"),
-      apiGet("/backtest"),
+  let targetWeights = null;
+  let proposalId = null;
+  if (proposalValue.notFound) {
+    showInfo(proposalValue.message || "Aún no hay propuesta; el pipeline corre a las 16:30 ET.");
+  } else {
+    renderWeights(proposalValue.weights, proposalValue.actual_weights);
+    renderMetrics(proposalValue.metrics ?? {}, "equal_weight");
+    document.getElementById("metrics-block").hidden = false;
+    document.getElementById("proposal").hidden = false;
+    summarize(document.getElementById("proposal-summary"), [
+      ["Propuesta", proposalValue.proposal_id],
+      ["Estado", proposalValue.status],
+      ["Ventana", `${proposalValue.window_days} días`],
+      ["Precios", proposalValue.prices_ref],
+      ["Creada", formatDateTime(proposalValue.created_at)],
     ]);
-    if (proposal === null || monitor === null) {
-      showError("Session expired. Sign in again.");
-      setSessionState(false);
-      return;
-    }
-    // A 404 is an empty state (no run yet), not an outage: render the
-    // message instead of the generic "API is not available" error (QA-021).
-    if (proposal.notFound) {
-      showInfo(proposal.message || "No proposal is available yet.");
-    } else {
-      renderProposal(proposal);
-    }
-    if (!monitor.notFound) {
-      renderMonitor(monitor);
-    }
-    if (backtest !== null) {
-      renderBacktest(backtest);
-    }
-  } catch (error) {
-    showError("The API is not available right now.");
-    console.log("api error", error.message);
+    targetWeights = proposalValue.weights;
+    proposalId = proposalValue.proposal_id;
+  }
+
+  // Objetivo fallback 1/N mientras el optimizador no tenga corrida.
+  const fallbackTarget = Object.fromEntries(
+    Object.keys(DEMO_HOLDINGS).map((symbol) => [symbol, 0.1])
+  );
+  if (pricesValue.notFound) {
+    showError("Los precios en vivo no están disponibles en este momento.");
+    renderVerdict(proposalValue, null);
+  } else {
+    const demo = computeDemoPortfolio(pricesValue, targetWeights ?? fallbackTarget);
+    renderVerdict(proposalValue, demo.driftL1);
+    renderPortfolio(pricesValue, demo, targetWeights ?? fallbackTarget, proposalId);
   }
 }
 

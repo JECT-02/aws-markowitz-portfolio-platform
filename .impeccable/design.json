@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-24T18:40:00Z",
+  "title": "Design System: Markowitz Portfolio SPA",
+  "extensions": {
+    "colorMeta": {
+      "primary": { "role": "primary", "displayName": "Azul Señal", "canonical": "#4c8dff", "tonalRamp": ["#0a1f47", "#123675", "#1c4da3", "#2b64c9", "#4c8dff", "#7dabff", "#aecbff", "#e3eeff"] },
+      "surface-bg": { "role": "neutral", "displayName": "Base Noche", "canonical": "#10141b", "tonalRamp": ["#05070a", "#10141b", "#151b24", "#1a212b", "#202a37", "#2a3543", "#3d4b5e", "#93a1b4"] },
+      "text-muted": { "role": "neutral", "displayName": "Texto Tenue", "canonical": "#93a1b4", "tonalRamp": ["#3d4b5e", "#54637a", "#6d7d94", "#93a1b4", "#aab6c6", "#c2cdd9", "#dae0e8", "#f0f3f7"] }
+    },
+    "typographyMeta": {
+      "body": { "displayName": "Body", "purpose": "Todo el texto del panel; cara de trabajo system-ui." },
+      "label": { "displayName": "Label", "purpose": "Etiquetas versalitas de pares dato/valor; nunca sobre headings." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "shimmer", "value": "1.4s ease-in-out infinite (background-position 200% → -200%)", "purpose": "Skeleton de carga; único degradado permitido, es estado no material." }
+    ],
+    "breakpoints": [
+      { "name": "md", "value": "60rem" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Section Card",
+      "kind": "card",
+      "refersTo": "section-card",
+      "description": "Sección principal del dashboard sobre el panel base.",
+      "html": "<section class=\"ds-section\"><h2>Título</h2></section>",
+      "css": ".ds-section { background: #1a212b; color: #e8edf4; border: 1px solid #2a3543; border-radius: 0.5rem; padding: 1.25rem 1.5rem; } .ds-section h2 { font-size: 1rem; font-weight: 600; margin: 0 0 0.9rem; font-family: system-ui, sans-serif; } .ds-section:hover { background: #1a212b; } .ds-section:focus-visible { outline: 2px solid #4c8dff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Acción primaria; en demo el botón de rebalanceo usa la variante deshabilitada.",
+      "html": "<button class=\"ds-btn-primary\">Aprobar rebalanceo</button>",
+      "css": ".ds-btn-primary { background: #4c8dff; color: #fff; border: none; border-radius: 0.4rem; padding: 0.5rem 1.2rem; font-size: 0.9rem; cursor: pointer; font-family: system-ui, sans-serif; transition: filter 0.15s; } .ds-btn-primary:hover { filter: brightness(1.1); } .ds-btn-primary:focus-visible { outline: 2px solid #4c8dff; outline-offset: 2px; } .ds-btn-primary:disabled { background: #151b24; color: #93a1b4; border: 1px solid #2a3543; cursor: not-allowed; }"
+    },
+    {
+      "name": "Stats List",
+      "kind": "custom",
+      "refersTo": "section-card",
+      "description": "Lista dt/dd de pares etiqueta-valor con números tabulares.",
+      "html": "<dl class=\"ds-stats\"><dt>Fuente</dt><dd>alpaca</dd><dt>Ventana</dt><dd>252 días</dd></dl>",
+      "css": ".ds-stats { display: grid; grid-template-columns: max-content 1fr; column-gap: 1rem; row-gap: 0.3rem; margin: 0; font-size: 0.85rem; font-variant-numeric: tabular-nums; font-family: system-ui, sans-serif; color: #e8edf4; } .ds-stats dt { color: #93a1b4; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; padding-top: 0.1rem; } .ds-stats dd { margin: 0; overflow-wrap: anywhere; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "La sala de control del pipeline",
+    "overview": "Panel operativo oscuro: la interfaz existe para mostrar qué produjeron las Lambdas y cuándo. La expresión cede ante el dato; profundidad tonal de tres niveles, un acento azul reservado a lo vivo, cifras siempre tabulares.",
+    "keyCharacteristics": [
+      "Tres niveles tonales con borde 1px como separador",
+      "Un único acento (#4c8dff) en datos en vivo, acción primaria y foco",
+      "tabular-nums en toda cifra",
+      "Estados completos: skeleton, vacío tenue, focus, disabled"
+    ],
+    "rules": [
+      { "name": "The One Accent Rule", "body": "El azul #4c8dff aparece solo en lo vivo: cuenta regresiva, acción primaria y foco. Su rareza es la señal de dato fresco.", "section": "colors" },
+      { "name": "The Data Is Numeric Rule", "body": "Toda cifra va en tabular-nums; las etiquetas en versalitas describen, el número habla.", "section": "typography" }
+    ],
+    "dos": [
+      "Do usar tabular-nums en toda cifra y tabla",
+      "Do completar reposo/hover/focus/disabled en cada control",
+      "Do etiquetar cada dato con la Lambda que lo produjo y su timestamp"
+    ],
+    "donts": [
+      "Don't usar el azul de acento como decoración estática",
+      "Don't añadir sombras o degradados (solo el shimmer del skeleton)",
+      "Don't poner etiquetas versalitas encima de un heading"
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,29 +7,81 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!--
+    THESIS: el protagonista es el veredicto del modelo — la mejora esperada al
+    adoptar w* frente a tu asignación actual y frente a SPY — con señalización
+    cromática; el resto de la arquitectura se degrada a una línea de estado.
+    OWN-WORLD: panel oscuro (#10141b/#1a212b), acento único #4c8dff,
+    semánticos verde/ámbar/rojo para mejoras y estados, tabular-nums.
+    STORY: el visitante lee en un vistazo "el modelo dice: mantener /
+    rebalancear, y si aceptas w* ganas X% de Sharpe" y luego explora su
+    portafolio valorado en vivo.
+    FIRST VIEWPORT: veredicto con 3 deltas grandes + indicador de rebalanceo
+    coloreado por el drift real; debajo, portafolio en vivo con tabla y
+    gráfico actual vs objetivo.
+    FORM: extensión del mundo establecido; restructuración aprobada por el
+    usuario (2026-11-24): eliminar metainformación, mostrar la mejora.
+    FINISH: unreviewed and undocumented is unfinished; this build ends with
+    the finish review, the verdict, DESIGN.md, and every shipping raster
+    carrying its provenance.
+  -->
   <header>
     <h1>Markowitz Portfolio</h1>
-    <button id="login" type="button" hidden>Sign in</button>
-    <button id="logout" type="button" hidden>Sign out</button>
+    <span class="demo-badge">DEMO · holdings simulados, precios reales de Alpaca</span>
   </header>
   <main>
     <section id="message" hidden></section>
+
+    <section id="verdict" aria-live="polite">
+      <h2>Veredicto del modelo</h2>
+      <div class="verdict-row" id="verdict-row">
+        <article class="verdict-card">
+          <p class="delta" id="delta-sharpe"><span class="skeleton"></span></p>
+          <p class="delta-label">Δ Sharpe anualizado</p>
+        </article>
+        <article class="verdict-card">
+          <p class="delta" id="delta-return"><span class="skeleton"></span></p>
+          <p class="delta-label">Δ Retorno anualizado</p>
+        </article>
+        <article class="verdict-card">
+          <p class="delta" id="delta-vol"><span class="skeleton"></span></p>
+          <p class="delta-label">Δ Volatilidad anualizada</p>
+        </article>
+        <article class="verdict-card">
+          <p class="delta" id="delta-spy"><span class="skeleton"></span></p>
+          <p class="delta-label">Δ Sharpe frente a SPY</p>
+        </article>
+      </div>
+      <p class="verdict-line" id="verdict-line"><span class="skeleton"></span></p>
+    </section>
+
+    <section id="portfolio" hidden>
+      <h2>Portafolio en vivo</h2>
+      <div class="summary" id="portfolio-summary"></div>
+      <div id="portfolio-chart" class="chart"></div>
+      <div id="holdings"></div>
+    </section>
+
     <section id="proposal" hidden>
-      <h2>Proposal</h2>
-      <div class="summary" id="proposal-summary"></div>
+      <h2>Pesos propuestos vs actuales</h2>
       <div id="weights-chart" class="chart"></div>
-      <h3>Portfolio metrics</h3>
+      <div class="summary" id="proposal-summary"></div>
+    </section>
+
+    <section id="metrics-block" hidden>
+      <h2>Métricas comparadas</h2>
       <div id="metrics"></div>
     </section>
-    <section id="monitor" hidden>
-      <h2>Monitor</h2>
-      <div class="summary" id="monitor-summary"></div>
+
+    <section id="ops" class="ops">
+      <h2>Operación</h2>
+      <dl class="stats" id="ops-stats"><dd class="skeleton"></dd></dl>
     </section>
-    <section id="backtest" hidden>
-      <h2>Backtest</h2>
-      <div class="summary" id="backtest-summary"></div>
-      <div id="backtest-comparison"></div>
-    </section>
+
+    <footer class="footnote">
+      Backtest semanal (sábados 08:00 ET) · Monitor cada 15 min con mercado abierto ·
+      Pipeline diario 16:30 ET · Desempeño pasado no garantiza resultados futuros
+    </footer>
   </main>
   <script src="config.js"></script>
   <script
