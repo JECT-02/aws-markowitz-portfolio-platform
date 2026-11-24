@@ -91,24 +91,24 @@ freeze:
 	uv export --frozen --no-hashes --no-dev --no-emit-project -o build/requirements.lock.txt
 
 build-ingest: freeze
-	docker build -f src/ingest/Dockerfile -t portfolio-markowitz-ingest --platform linux/amd64 .
+	docker build -f src/ingest/Dockerfile -t portfolio-markowitz-ingest --platform linux/amd64 --provenance=false --sbom=false .
 
 build-clean: freeze
-	docker build -f src/clean/Dockerfile -t portfolio-markowitz-clean --platform linux/amd64 .
+	docker build -f src/clean/Dockerfile -t portfolio-markowitz-clean --platform linux/amd64 --provenance=false --sbom=false .
 
 build-optimizer: freeze
-	docker build -f src/optimizer/Dockerfile -t portfolio-markowitz-optimizer --platform linux/amd64 .
+	docker build -f src/optimizer/Dockerfile -t portfolio-markowitz-optimizer --platform linux/amd64 --provenance=false --sbom=false .
 
 build-executor: freeze
-	docker build -f src/executor/Dockerfile -t portfolio-markowitz-executor --platform linux/amd64 .
+	docker build -f src/executor/Dockerfile -t portfolio-markowitz-executor --platform linux/amd64 --provenance=false --sbom=false .
 
 build-images: build-ingest build-clean build-optimizer build-reader build-executor build-monitor build-backtest
 
 build-backtest: freeze
-	docker build -f src/backtest/Dockerfile -t portfolio-markowitz-backtest --platform linux/amd64 .
+	docker build -f src/backtest/Dockerfile -t portfolio-markowitz-backtest --platform linux/amd64 --provenance=false --sbom=false .
 
 build-monitor: freeze
-	docker build -f src/monitor/Dockerfile -t portfolio-markowitz-monitor --platform linux/amd64 .
+	docker build -f src/monitor/Dockerfile -t portfolio-markowitz-monitor --platform linux/amd64 --provenance=false --sbom=false .
 
 build-reader: freeze
-	docker build -f src/reader/Dockerfile -t portfolio-markowitz-reader --platform linux/amd64 .
+	docker build -f src/reader/Dockerfile -t portfolio-markowitz-reader --platform linux/amd64 --provenance=false --sbom=false .

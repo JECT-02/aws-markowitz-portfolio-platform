@@ -14,9 +14,8 @@ COPY src/optimizer ./optimizer
 COPY src/monitor ./monitor
 
 RUN python -c "import monitor.handler" \
-    && useradd --create-home --uid 1000 appuser \
-    && chown -R appuser:appuser ${LAMBDA_TASK_ROOT}
+    && chown -R 1000:1000 ${LAMBDA_TASK_ROOT}
 
-USER appuser
+USER 1000
 
 CMD ["monitor.handler.handler"]
