@@ -40,3 +40,8 @@ output "repository_urls" {
   description = "ECR repository URL per image (publish targets for make build-*)."
   value       = module.registry.repository_urls
 }
+
+output "repository_arns" {
+  description = "ECR repository ARN per image (consumed by infra/envs/dev)."
+  value       = module.registry.repository_arns
+}

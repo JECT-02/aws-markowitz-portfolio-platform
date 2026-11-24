@@ -53,11 +53,15 @@ module "data" {
   alpaca_secret_key_parameter = var.alpaca_secret_key_parameter
 }
 
-module "registry" {
-  source = "../../modules/registry"
-
-  project = "portfolio-markowitz-aws"
-  env     = var.env
+# The ECR repositories belong to the registry root (ADR 0004): read its
+# outputs from its remote state instead of recreating them here.
+data "terraform_remote_state" "registry" {
+  backend = "s3"
+  config = {
+    bucket = "portfolio-markowitz-tfstate-978557329166"
+    key    = "registry/terraform.tfstate"
+    region = "us-east-1"
+  }
 }
 
 module "pipeline" {
@@ -68,7 +72,7 @@ module "pipeline" {
   image_digests = var.image_digests
   code_version  = var.code_version
 
-  repository_urls = module.registry.repository_urls
+  repository_urls = data.terraform_remote_state.registry.outputs.repository_urls
 
   strategy = local.strategy_values
 
@@ -99,7 +103,7 @@ module "backtest" {
   image_digests = var.image_digests
   code_version  = var.code_version
 
-  repository_urls = module.registry.repository_urls
+  repository_urls = data.terraform_remote_state.registry.outputs.repository_urls
 
   strategy = local.strategy_values
 
@@ -119,7 +123,7 @@ module "api" {
   image_digests = var.image_digests
   code_version  = var.code_version
 
-  repository_urls = module.registry.repository_urls
+  repository_urls = data.terraform_remote_state.registry.outputs.repository_urls
 
   cognito_domain_prefix = var.cognito_domain_prefix
   spa_allowed_origin    = var.spa_allowed_origin
@@ -259,7 +263,7 @@ output "pipeline_function_arns" {
 }
 
 output "registry_repository_arns" {
-  value = module.registry.repository_arns
+  value = data.terraform_remote_state.registry.outputs.repository_arns
 }
 
 output "pipeline_ecr_repository_uris" {
