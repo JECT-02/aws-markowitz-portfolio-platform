@@ -354,6 +354,9 @@ resource "aws_scheduler_schedule" "weekly" {
   name        = "${var.project}-backtest-weekly-${var.env}"
   description = "Weekly backtest on Saturday morning, after the Friday close"
 
+  # Reactivation (2026-11-27): enabled like the daily schedule.
+  state = "ENABLED"
+
   flexible_time_window {
     mode = "OFF"
   }

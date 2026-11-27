@@ -331,6 +331,10 @@ resource "aws_scheduler_schedule" "daily" {
   name        = "${var.project}-daily-${var.env}"
   description = "Daily optimization at the New York close"
 
+  # Reactivation (2026-11-27): the demo runs again with a local monitor
+  # capturing every snapshot to monitoring/ for diagnosis.
+  state = "ENABLED"
+
   flexible_time_window {
     mode = "OFF"
   }
@@ -363,6 +367,9 @@ resource "aws_scheduler_schedule" "daily" {
 resource "aws_scheduler_schedule" "monitor" {
   name        = "${var.project}-monitor-${var.env}"
   description = "Live drift sampling every 15 minutes with an open market"
+
+  # Reactivation (2026-11-27): enabled like the daily schedule.
+  state = "ENABLED"
 
   flexible_time_window {
     mode = "OFF"

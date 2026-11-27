@@ -158,10 +158,18 @@ resource "aws_cognito_user_pool_domain" "spa" {
 }
 
 resource "aws_cognito_user_pool_client" "spa" {
-  name                = "${var.project}-spa-${var.env}"
-  user_pool_id        = aws_cognito_user_pool.users.id
-  generate_secret     = false
-  explicit_auth_flows = ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
+  name            = "${var.project}-spa-${var.env}"
+  user_pool_id    = aws_cognito_user_pool.users.id
+  generate_secret = false
+  # ADMIN_USER_PASSWORD_AUTH (demo decision 2026-11-27) lets the operator
+  # obtain the rebalance JWT from a script without the hosted UI; the token
+  # still carries the real user's cognito:groups and is validated by the
+  # API Gateway authorizer and the executor's group check.
+  explicit_auth_flows = [
+    "ALLOW_USER_SRP_AUTH",
+    "ALLOW_REFRESH_TOKEN_AUTH",
+    "ALLOW_ADMIN_USER_PASSWORD_AUTH",
+  ]
 
   # PKCE authorization code grant for the SPA, only when the SPA origin is
   # configured (same conditional as the CDK web client).
