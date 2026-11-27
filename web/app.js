@@ -4,8 +4,8 @@
 // son simulados (cantidades fijas); precios y pesos vienen de la Reader API.
 
 const DEMO_HOLDINGS = {
-  AGG: 90, EEM: 120, EFA: 80, GLD: 60, IWM: 55,
-  LQD: 70, QQQ: 40, SPY: 30, TLT: 75, VNQ: 85,
+  AGG: 98, EEM: 163, EFA: 94, GLD: 28, IWM: 34,
+  LQD: 91, QQQ: 14, SPY: 13, TLT: 116, VNQ: 98,
 };
 
 const REBALANCE_L1_THRESHOLD = 0.1;
