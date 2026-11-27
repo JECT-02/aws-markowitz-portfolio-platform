@@ -81,7 +81,10 @@ def test_repository_strategy_yaml_round_trips_to_the_environment(
     }
     config = StrategyConfig.from_environment(environ)
     assert config.risk_aversion == pytest.approx(2.0)
-    assert config.transaction_cost_lambda == pytest.approx(0.001)
+    # 1e-4 is the scale-consistent turnover penalty (lambda sweep,
+    # feat/paper-execution-loop): with >= 3e-4 the solver returns w_actual
+    # unchanged and the model can never propose a rebalance.
+    assert config.transaction_cost_lambda == pytest.approx(0.0001)
     assert config.return_shrinkage_alpha == pytest.approx(0.5)
     assert config.risk_free_rate_annual == pytest.approx(0.04)
     assert config.max_forward_fill_days == 2
@@ -89,7 +92,7 @@ def test_repository_strategy_yaml_round_trips_to_the_environment(
     assert config.rebalance_l1_threshold == pytest.approx(0.10)
     assert config.ingest_lookback_days == 1000
     assert config.validation_gammas == [1.0, 2.0]
-    assert config.validation_lambdas == [0.0, 0.001]
+    assert config.validation_lambdas == [0.0, 0.0001]
     assert config.validation_alphas == [0.0, 0.5]
     assert config.validation_windows == [126, 252]
     assert config.validation_folds == 3

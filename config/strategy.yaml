@@ -16,7 +16,12 @@
 # risk the proposal carries.
 
 risk_aversion: 2.0                 # gamma: scales the variance term (higher = closer to minimum variance)
-transaction_cost_lambda: 0.001     # lambda_tc: L1 turnover penalty, ~10 bps per unit of one-way turnover
+# lambda_tc scale experiment (2026-11-27, feat/paper-execution-loop): with the
+# daily-scale objective the whole risk-return improvement is ~1e-4, so any
+# lambda >= 3e-4 returns w* = w_actual and the model can never rebalance
+# (verified with a lambda sweep on real silver data). 1e-4 yields drift
+# ~0.40 versus 1/N and ~1bp per unit of turnover.
+transaction_cost_lambda: 0.0001    # lambda_tc: L1 turnover penalty on the daily-scale objective
 return_shrinkage_alpha: 0.5        # mu shrinkage weight toward the global mean (0 = raw sample mean)
 risk_free_rate_annual: 0.04        # rf used by every Sharpe/Sortino metric; must stay explicit (section 5.5)
 max_forward_fill_days: 2           # max consecutive days a missing price may be forward-filled
@@ -24,7 +29,7 @@ window_days: 252                   # rolling estimation window in trading days
 rebalance_l1_threshold: 0.10       # rebalance proposed only if ||w* - w_actual||_1 > 0.10 (pinned by section 5.5)
 ingest_lookback_days: 1000         # calendar days fetched per run; the backtest needs ~630 trading days (0.8 * obs >= 2 * 252), see the guard in infra/envs/dev/main.tf
 validation_gammas: [1.0, 2.0]      # temporal-holdout validation grid (single level, not nested; N-10)
-validation_lambdas: [0.0, 0.001]
+validation_lambdas: [0.0, 0.0001]
 validation_alphas: [0.0, 0.5]
 validation_windows: [126, 252]
 validation_folds: 3
