@@ -150,6 +150,16 @@ code {
   font-weight: 600;
 }
 
+.action-buy {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.action-sell {
+  color: var(--error);
+  font-weight: 600;
+}
+
 /* --- Resúmenes, tablas, gráficos ------------------------------------------------- */
 
 .summary {

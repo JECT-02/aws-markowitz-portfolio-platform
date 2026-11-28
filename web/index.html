@@ -8,19 +8,18 @@
 </head>
 <body>
   <!--
-    THESIS: el protagonista es el veredicto del modelo — la mejora esperada al
-    adoptar w* frente a tu asignación actual y frente a SPY — con señalización
-    cromática; el resto de la arquitectura se degrada a una línea de estado.
-    OWN-WORLD: panel oscuro (#10141b/#1a212b), acento único #4c8dff,
-    semánticos verde/ámbar/rojo para mejoras y estados, tabular-nums.
-    STORY: el visitante lee en un vistazo "el modelo dice: mantener /
-    rebalancear, y si aceptas w* ganas X% de Sharpe" y luego explora su
-    portafolio valorado en vivo.
-    FIRST VIEWPORT: veredicto con 3 deltas grandes + indicador de rebalanceo
-    coloreado por el drift real; debajo, portafolio en vivo con tabla y
-    gráfico actual vs objetivo.
-    FORM: extensión del mundo establecido; restructuración aprobada por el
-    usuario (2026-11-24): eliminar metainformación, mostrar la mejora.
+    THESIS: el dashboard es una sala de BI sobre la arquitectura: veredicto
+    del modelo, historico real del portafolio y guia de rebalanceo por
+    simbolo; cada dato nombra la Lambda que lo produjo.
+    OWN-WORLD: panel oscuro (#10141b/#1a212b), acento unico #4c8dff,
+    semantico verde/rojo en deltas y acciones, tabular-nums, Plotly.
+    STORY: el visitante ve la mejora esperada (deltas), el historico de su
+    portafolio demo vs el objetivo del optimizador, el mapa riesgo/retorno
+    contra benchmarks, y exactamente que comprar/vender para llegar a w*.
+    FIRST VIEWPORT: veredicto con deltas + estado de rebalanceo; debajo,
+    historico 252 dias y guia de rebalanceo detallada.
+    FORM: extension del mundo establecido (revision BI aprobada por el
+    usuario, 2026-11-28) con guias modern-web-guidance (Temporal).
     FINISH: unreviewed and undocumented is unfinished; this build ends with
     the finish review, the verdict, DESIGN.md, and every shipping raster
     carrying its provenance.
@@ -62,10 +61,34 @@
       <div id="holdings"></div>
     </section>
 
+    <section id="history" hidden>
+      <h2>Histórico 252 días</h2>
+      <p class="footnote">
+        Valor diario de tus holdings (cierres ajustados reales de Alpaca)
+        frente a lo que valdría el mismo capital en los pesos objetivo del
+        optimizador.
+      </p>
+      <div id="history-chart" class="chart"></div>
+    </section>
+
+    <section id="rebalance-guide" hidden>
+      <h2>Guía de rebalanceo</h2>
+      <p class="footnote">
+        Qué haría el executor para llevar tu portafolio de donde está a w*:
+        una fila por símbolo, ventas primero.
+      </p>
+      <div id="guide-table"></div>
+    </section>
+
     <section id="proposal" hidden>
       <h2>Pesos propuestos vs actuales</h2>
       <div id="weights-chart" class="chart"></div>
       <div class="summary" id="proposal-summary"></div>
+    </section>
+
+    <section id="riskreturn" hidden>
+      <h2>Mapa riesgo / retorno</h2>
+      <div id="riskreturn-chart" class="chart"></div>
     </section>
 
     <section id="metrics-block" hidden>
@@ -76,6 +99,7 @@
     <section id="ops" class="ops">
       <h2>Operación</h2>
       <dl class="stats" id="ops-stats"><dd class="skeleton"></dd></dl>
+      <p class="footnote" id="next-run-line"></p>
     </section>
 
     <footer class="footnote">

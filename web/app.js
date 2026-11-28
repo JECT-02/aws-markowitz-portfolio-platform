@@ -1,7 +1,8 @@
-// Demo SPA — el veredicto del modelo manda: mejora esperada al adoptar w*
-// (deltas vs asignación actual y vs SPY), señalización cromática del drift,
-// y el portafolio demo valorado con precios reales de Alpaca. Los holdings
-// son simulados (cantidades fijas); precios y pesos vienen de la Reader API.
+// Demo SPA — sala de BI sobre la arquitectura: veredicto del modelo, valor
+// del portafolio demo con precios reales, historico 252 dias (cierres
+// ajustados de Alpaca), guia de rebalanceo por simbolo y mapa riesgo/retorno.
+// Los holdings son simulados (cantidades fijas); precios y pesos vienen de la
+// Reader API, y el historico de cierres ajustados de GET /prices?history=N.
 
 const DEMO_HOLDINGS = {
   AGG: 98, EEM: 163, EFA: 94, GLD: 28, IWM: 34,
@@ -11,6 +12,8 @@ const DEMO_HOLDINGS = {
 const REBALANCE_L1_THRESHOLD = 0.1;
 // Deltas por debajo de esto son "sin cambio material": color neutro.
 const DELTA_EPSILON = 0.002;
+// Polvo del executor: ordenes por debajo de este USD no se envian (AGENTS 6.10).
+const DUST_NOTIONAL = 1.0;
 
 function showError(text) {
   const message = document.getElementById("message");
@@ -98,30 +101,75 @@ function setDelta(id, delta, betterWhenHigher) {
   }
 }
 
-// --- Veredicto -----------------------------------------------------------------
-
-// El "portafolio actual" del demo son los holdings simulados valorados con
-// precios reales; el drift que se juzga es el de ese portafolio contra w*.
-// El drift de la cuenta paper REAL (cuenta vacía → 100%) se muestra en
-// "Operación" como contexto de la arquitectura, nunca como veredicto.
-function computeDemoPortfolio(prices, targetWeights) {
-  const { rows, total } = renderPortfolioHoldings(DEMO_HOLDINGS, prices.prices);
-  const weightsActual = {};
-  for (const row of rows) {
-    if (row.value !== null && total > 0) {
-      weightsActual[row.symbol] = row.value / total;
-    }
-  }
-  const driftL1 = Object.keys(targetWeights).reduce(
-    (sum, symbol) =>
-      sum + Math.abs((targetWeights[symbol] ?? 0) - (weightsActual[symbol] ?? 0)),
-    0
-  );
-  return { rows, total, weightsActual, driftL1 };
+function _layout(height) {
+  return {
+    height,
+    margin: { t: 10, b: 30, l: 50, r: 10 },
+    paper_bgcolor: "rgba(0,0,0,0)",
+    plot_bgcolor: "rgba(0,0,0,0)",
+    font: { color: "#e8edf4" },
+  };
 }
 
-// La mejora esperada del modelo: métricas de w* frente a la asignación actual
-// (proxy 1/N cuando el estado real aún no existe) y frente a SPY.
+function _config() {
+  return { responsive: true, displayModeBar: false };
+}
+
+// --- Countdown con Temporal (guias modern-web-guidance) ---------------------------
+// El proximo pipeline corre 16:30 America/New_York de dias habiles; el
+// diferencial se calcula con Temporal.ZonedDateTime.until (nunca aritmetica de
+// Date) y se formatea con Intl.DurationFormat. Safari todavia no trae
+// Temporal: se carga temporal-polyfill bajo deteccion de capacidades.
+async function ensureTemporal() {
+  if (typeof Temporal === "undefined") {
+    const module = await import("https://esm.sh/temporal-polyfill");
+    globalThis.Temporal = module.Temporal;
+  }
+}
+
+function isWeekday(plainDate) {
+  return plainDate.dayOfWeek <= 5;
+}
+
+async function nextDailyRunInstant() {
+  await ensureTemporal();
+  const tz = "America/New_York";
+  const now = Temporal.Now.zonedDateTimeISO(tz);
+  let candidate = now.toPlainDate();
+  const afterClose = now.hour > 16 || (now.hour === 16 && now.minute >= 30);
+  if (afterClose || !isWeekday(candidate)) {
+    do {
+      candidate = candidate.add({ days: 1 });
+    } while (!isWeekday(candidate));
+  }
+  return candidate.toZonedDateTime({ timeZone: tz, plainTime: "16:30" });
+}
+
+async function startDailyCountdown() {
+  const target = document.getElementById("next-run-line");
+  try {
+    const next = await nextDailyRunInstant();
+    const tick = () => {
+      const now = Temporal.Now.zonedDateTimeISO("America/New_York");
+      const remaining = now.until(next, { largestUnit: "hour", smallestUnit: "second" });
+      if (remaining.sign <= 0) {
+        target.textContent = "Próximo pipeline: corriendo ahora…";
+        return;
+      }
+      target.textContent = `Próximo pipeline (16:30 ET): en ${remaining.toLocaleString("es-CO", { style: "narrow" })}`;
+    };
+    tick();
+    setInterval(tick, 1000);
+  } catch (error) {
+    target.textContent = "Próximo pipeline: 16:30 ET (dias habiles)";
+    console.log("countdown error", error.message);
+  }
+}
+
+// --- Veredicto -------------------------------------------------------------------
+
+// La mejora esperada del modelo: metricas de w* frente a la asignacion actual
+// (proxy 1/N cuando el estado real aun no existe) y frente a SPY.
 function renderVerdict(proposal, demoDrift) {
   const line = document.getElementById("verdict-line");
   line.innerHTML = "";
@@ -168,7 +216,7 @@ function renderVerdict(proposal, demoDrift) {
   }
 }
 
-// --- Portafolio en vivo -----------------------------------------------------------
+// --- Portafolio en vivo ------------------------------------------------------------
 
 function renderPortfolioHoldings(holdings, priceMap) {
   const container = document.getElementById("holdings");
@@ -206,20 +254,6 @@ function renderPortfolioHoldings(holdings, priceMap) {
   container.innerHTML = "";
   container.appendChild(table);
   return { rows, total };
-}
-
-function _layout(height) {
-  return {
-    height,
-    margin: { t: 10, b: 30, l: 40, r: 10 },
-    paper_bgcolor: "rgba(0,0,0,0)",
-    plot_bgcolor: "rgba(0,0,0,0)",
-    font: { color: "#e8edf4" },
-  };
-}
-
-function _config() {
-  return { responsive: true, displayModeBar: false };
 }
 
 function renderPortfolioChart(weightsActual, weightsTarget) {
@@ -263,7 +297,171 @@ function renderPortfolio(prices, demo, targetWeights, proposalId) {
   renderPortfolioChart(demo.weightsActual, targetWeights);
 }
 
-// --- Propuesta y métricas ------------------------------------------------------------
+// --- Historico 252 dias ---------------------------------------------------------------
+
+// Valor diario del portafolio demo y del portafolio objetivo (mismo capital
+// inicial distribuido segun w*), usando cierres ajustados comunes.
+function buildHistorySeries(history, targetWeights) {
+  const symbols = Object.keys(history.closes);
+  const byDate = {};
+  for (const symbol of symbols) {
+    for (const point of history.closes[symbol]) {
+      byDate[point.date] = byDate[point.date] ?? {};
+      byDate[point.date][symbol] = point.close;
+    }
+  }
+  const dates = Object.keys(byDate).sort();
+  const complete = dates.filter((d) => symbols.every((s) => byDate[d][s] !== undefined));
+  if (complete.length < 2) {
+    return null;
+  }
+  const demoSeries = [];
+  const targetSeries = [];
+  const first = complete[0];
+  const startValue = DEMO_HOLDINGS[symbols[0]] === undefined ? null : null;
+  void startValue;
+  let initialDemo = 0.0;
+  for (const symbol of symbols) {
+    initialDemo += DEMO_HOLDINGS[symbol] * byDate[first][symbol];
+  }
+  let demoValue = initialDemo;
+  let previousDemo = null;
+  for (const date of complete) {
+    let demoHere = 0.0;
+    for (const symbol of symbols) {
+      demoHere += DEMO_HOLDINGS[symbol] * byDate[date][symbol];
+    }
+    demoSeries.push({ date, value: demoHere });
+    previousDemo = demoHere;
+    void previousDemo;
+    // Portafolio objetivo: mismo capital inicial, pesos w*, retornos relativos
+    // desde el primer dia comun.
+    let targetHere = 0.0;
+    for (const symbol of symbols) {
+      const weight = targetWeights[symbol] ?? 0.0;
+      targetHere += weight * (byDate[date][symbol] / byDate[first][symbol]);
+    }
+    targetSeries.push({ date, value: initialDemo * targetHere });
+  }
+  return { dates: complete, demoSeries, targetSeries, initialDemo };
+}
+
+function renderHistory(history, targetWeights) {
+  const series = buildHistorySeries(history, targetWeights);
+  const section = document.getElementById("history");
+  if (!series || series.dates.length < 2) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  const startDate = series.dates[0];
+  const endDate = series.dates[series.dates.length - 1];
+  const demoNow = series.demoSeries[series.demoSeries.length - 1].value;
+  const targetNow = series.targetSeries[series.targetSeries.length - 1].value;
+  const demoReturn = (demoNow / series.initialDemo - 1) * 100;
+  const targetReturn = (targetNow / series.initialDemo - 1) * 100;
+  Plotly.newPlot(
+    "history-chart",
+    [
+      {
+        type: "scatter",
+        mode: "lines",
+        name: "Tu portafolio demo",
+        x: series.dates,
+        y: series.demoSeries.map((point) => Math.round(point.value)),
+        line: { color: "#4c8dff", width: 2 },
+        hovertemplate: "%{x}: $%{y:,.0f}<extra></extra>",
+      },
+      {
+        type: "scatter",
+        mode: "lines",
+        name: `Portafolio en w* desde ${startDate}`,
+        x: series.dates,
+        y: series.targetSeries.map((point) => Math.round(point.value)),
+        line: { color: "#93a1b4", width: 2, dash: "dot" },
+        hovertemplate: "%{x}: $%{y:,.0f}<extra></extra>",
+      },
+    ],
+    {
+      ..._layout(340),
+      xaxis: { title: { text: `cierres ajustados ${startDate} → ${endDate}`, font: { color: "#93a1b4", size: 11 } } },
+      yaxis: { title: { text: "USD", font: { color: "#93a1b4", size: 11 } }, tickformat: "$,.0f" },
+    },
+    _config()
+  );
+  summarize(document.getElementById("history-summary"), [
+    ["Valor inicial", formatUsd(series.initialDemo)],
+    ["Valor final demo", formatUsd(demoNow)],
+    ["Retorno demo", formatPercent(demoReturn / 100, 1)],
+    ["Retorno en w*", formatPercent(targetReturn / 100, 1)],
+    ["Ventana", `${series.dates.length} días`],
+  ]);
+}
+
+// --- Guia de rebalanceo -----------------------------------------------------------------
+
+function renderRebalanceGuide(prices, targetWeights) {
+  const container = document.getElementById("guide-table");
+  const symbols = Object.keys(targetWeights);
+  const total = symbols.reduce((sum, symbol) => sum + (DEMO_HOLDINGS[symbol] ?? 0) * (prices.prices[symbol] ?? 0), 0);
+  const table = document.createElement("table");
+  const headerRow = document.createElement("tr");
+  for (const label of ["Símbolo", "Peso actual", "Peso objetivo", "Δ", "Valor actual", "Valor objetivo", "Acción"]) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    headerRow.appendChild(th);
+  }
+  table.appendChild(headerRow);
+  const actions = [];
+  for (const symbol of symbols) {
+    const value = (DEMO_HOLDINGS[symbol] ?? 0) * (prices.prices[symbol] ?? 0);
+    const weightNow = total > 0 ? value / total : 0;
+    const weightTarget = targetWeights[symbol] ?? 0;
+    const deltaValue = weightTarget * total - value;
+    const tr = document.createElement("tr");
+    const actionCell = document.createElement("td");
+    if (Math.abs(deltaValue) <= DUST_NOTIONAL) {
+      actionCell.textContent = "—";
+    } else if (deltaValue > 0) {
+      actionCell.textContent = `COMPRAR ${formatUsd(deltaValue)}`;
+      actionCell.classList.add("action-buy");
+      actions.push({ symbol, side: "buy", amount: deltaValue });
+    } else {
+      actionCell.textContent = `VENDER ${formatUsd(-deltaValue)}`;
+      actionCell.classList.add("action-sell");
+      actions.push({ symbol, side: "sell", amount: -deltaValue });
+    }
+    for (const cellValue of [
+      symbol,
+      formatPercent(weightNow),
+      formatPercent(weightTarget),
+      formatPercent(weightTarget - weightNow, 2),
+      formatUsd(value),
+      formatUsd(weightTarget * total),
+    ]) {
+      const td = document.createElement("td");
+      td.textContent = cellValue;
+      tr.appendChild(td);
+    }
+    tr.appendChild(actionCell);
+    table.appendChild(tr);
+  }
+  container.innerHTML = "";
+  container.appendChild(table);
+
+  const orderLine = document.createElement("p");
+  orderLine.className = "footnote";
+  const sells = actions.filter((action) => action.side === "sell");
+  const buys = actions.filter((action) => action.side === "buy");
+  orderLine.textContent =
+    `Orden de ejecución del executor: ${sells.length} ventas primero ` +
+    `(${formatUsd(sells.reduce((sum, action) => sum + action.amount, 0))}), ` +
+    `luego ${buys.length} compras ` +
+    `(${formatUsd(buys.reduce((sum, action) => sum + action.amount, 0))}).`;
+  container.appendChild(orderLine);
+}
+
+// --- Pesos, metricas, mapa riesgo/retorno ---------------------------------------------------
 
 function renderWeights(weights, actualWeights) {
   const symbols = Object.keys(weights);
@@ -290,7 +488,40 @@ function renderWeights(weights, actualWeights) {
   );
 }
 
-function renderMetrics(metrics, currentProxy) {
+function renderRiskReturn(metrics) {
+  const names = Object.keys(metrics);
+  if (names.length === 0) {
+    document.getElementById("riskreturn").hidden = true;
+    return;
+  }
+  const traces = names.map((name) => ({
+    type: "scatter",
+    mode: "markers+text",
+    name,
+    x: [metrics[name].annualized_volatility],
+    y: [metrics[name].annualized_return],
+    text: [name],
+    textposition: "top center",
+    textfont: { color: "#e8edf4", size: 11 },
+    marker: {
+      size: name === "optimizer" ? 18 : 11,
+      color: name === "optimizer" ? "#4c8dff" : "#93a1b4",
+    },
+  }));
+  Plotly.newPlot(
+    "riskreturn-chart",
+    traces,
+    {
+      ..._layout(340),
+      showlegend: false,
+      xaxis: { title: { text: "Volatilidad anualizada", font: { color: "#93a1b4", size: 11 } }, tickformat: ".1%" },
+      yaxis: { title: { text: "Retorno anualizado", font: { color: "#93a1b4", size: 11 } }, tickformat: ".1%" },
+    },
+    _config()
+  );
+}
+
+function renderMetrics(metrics) {
   const container = document.getElementById("metrics");
   const columns = [
     ["annualized_return", "Retorno an."],
@@ -323,7 +554,7 @@ function renderMetrics(metrics, currentProxy) {
       row.classList.add("row-optimizer");
     }
     const cell = document.createElement("td");
-    cell.textContent = name === currentProxy ? `${name} (actual)` : name;
+    cell.textContent = name;
     row.appendChild(cell);
     for (const [field] of columns) {
       const td = document.createElement("td");
@@ -336,7 +567,20 @@ function renderMetrics(metrics, currentProxy) {
   container.appendChild(table);
 }
 
-// --- Operación (lazos en una línea) ------------------------------------------------------
+function renderProposal(proposal) {
+  document.getElementById("proposal").hidden = false;
+  summarize(document.getElementById("proposal-summary"), [
+    ["Propuesta", proposal.proposal_id],
+    ["Estado", proposal.status],
+    ["Ventana", `${proposal.window_days} días`],
+    ["Precios", proposal.prices_ref],
+    ["Creada", formatDateTime(proposal.created_at)],
+  ]);
+  renderWeights(proposal.weights, proposal.actual_weights);
+  renderMetrics(proposal.metrics);
+}
+
+// --- Operacion -----------------------------------------------------------------------------
 
 function renderOps(proposal, monitor, backtest) {
   const list = document.getElementById("ops-stats");
@@ -370,8 +614,7 @@ function renderOps(proposal, monitor, backtest) {
   );
   const hasLiveMonitor = monitor && !monitor.notFound && monitor.monitor_updated_at;
   const realDrift = hasLiveMonitor ? monitor.live_drift_l1 ?? monitor.drift_l1 : null;
-  const fallbackDrift =
-    proposal && !proposal.notFound ? proposal.drift_l1 : null;
+  const fallbackDrift = proposal && !proposal.notFound ? proposal.drift_l1 : null;
   if (hasLiveMonitor && realDrift !== null && realDrift !== undefined) {
     add("Drift cuenta paper real", formatPercent(realDrift, 0));
   } else if (fallbackDrift !== null && fallbackDrift !== undefined) {
@@ -384,15 +627,16 @@ function renderOps(proposal, monitor, backtest) {
   }
 }
 
-// --- Orquestación ---------------------------------------------------------------------
+// --- Orquestacion ----------------------------------------------------------------------------
 
 async function main() {
-  // allSettled: un endpoint caído o sin datos no apaga el resto de la página.
-  const [proposal, monitor, backtest, prices] = await Promise.allSettled([
+  // allSettled: un endpoint caido (o sin datos) no apaga el resto de la pagina.
+  const [proposal, monitor, backtest, prices, history] = await Promise.allSettled([
     apiGet("/proposal"),
     apiGet("/monitor"),
     apiGet("/backtest"),
     apiGet("/prices"),
+    apiGet("/prices?history=252"),
   ]);
   const value = (result) =>
     result.status === "fulfilled" ? result.value : { notFound: true };
@@ -401,26 +645,20 @@ async function main() {
   const monitorValue = value(monitor);
   const backtestValue = value(backtest);
   const pricesValue = value(prices);
+  const historyValue = value(history);
 
-  renderVerdict(proposalValue);
   renderOps(proposalValue, monitorValue, backtestValue);
+  startDailyCountdown();
 
   let targetWeights = null;
   let proposalId = null;
   if (proposalValue.notFound) {
     showInfo(proposalValue.message || "Aún no hay propuesta; el pipeline corre a las 16:30 ET.");
   } else {
-    renderWeights(proposalValue.weights, proposalValue.actual_weights);
-    renderMetrics(proposalValue.metrics ?? {}, "equal_weight");
+    renderProposal(proposalValue);
+    renderRiskReturn(proposalValue.metrics ?? {});
+    document.getElementById("riskreturn").hidden = false;
     document.getElementById("metrics-block").hidden = false;
-    document.getElementById("proposal").hidden = false;
-    summarize(document.getElementById("proposal-summary"), [
-      ["Propuesta", proposalValue.proposal_id],
-      ["Estado", proposalValue.status],
-      ["Ventana", `${proposalValue.window_days} días`],
-      ["Precios", proposalValue.prices_ref],
-      ["Creada", formatDateTime(proposalValue.created_at)],
-    ]);
     targetWeights = proposalValue.weights;
     proposalId = proposalValue.proposal_id;
   }
@@ -429,14 +667,39 @@ async function main() {
   const fallbackTarget = Object.fromEntries(
     Object.keys(DEMO_HOLDINGS).map((symbol) => [symbol, 0.1])
   );
+  const effectiveTarget = targetWeights ?? fallbackTarget;
+
   if (pricesValue.notFound) {
     showError("Los precios en vivo no están disponibles en este momento.");
     renderVerdict(proposalValue, null);
   } else {
-    const demo = computeDemoPortfolio(pricesValue, targetWeights ?? fallbackTarget);
+    const demo = computeDemoPortfolio(pricesValue, effectiveTarget);
     renderVerdict(proposalValue, demo.driftL1);
-    renderPortfolio(pricesValue, demo, targetWeights ?? fallbackTarget, proposalId);
+    renderPortfolio(pricesValue, demo, effectiveTarget, proposalId);
+    renderRebalanceGuide(pricesValue, effectiveTarget);
+    document.getElementById("rebalance-guide").hidden = false;
   }
+
+  if (!historyValue.notFound && targetWeights) {
+    renderHistory(historyValue, targetWeights);
+  }
+}
+
+// Portafolio demo: valor, pesos y drift contra el objetivo.
+function computeDemoPortfolio(prices, targetWeights) {
+  const { rows, total } = renderPortfolioHoldings(DEMO_HOLDINGS, prices.prices);
+  const weightsActual = {};
+  for (const row of rows) {
+    if (row.value !== null && total > 0) {
+      weightsActual[row.symbol] = row.value / total;
+    }
+  }
+  const driftL1 = Object.keys(targetWeights).reduce(
+    (sum, symbol) =>
+      sum + Math.abs((targetWeights[symbol] ?? 0) - (weightsActual[symbol] ?? 0)),
+    0
+  );
+  return { rows, total, weightsActual, driftL1 };
 }
 
 main();
