@@ -107,10 +107,12 @@ module "backtest" {
 
   strategy = local.strategy_values
 
-  silver_bucket_name = module.data.silver_bucket_name
-  silver_bucket_arn  = module.data.silver_bucket_arn
-  gold_bucket_name   = module.data.gold_bucket_name
-  gold_bucket_arn    = module.data.gold_bucket_arn
+  silver_bucket_name     = module.data.silver_bucket_name
+  silver_bucket_arn      = module.data.silver_bucket_arn
+  bronze_bucket_name     = module.data.bronze_bucket_name
+  quarantine_bucket_name = module.data.quarantine_bucket_name
+  gold_bucket_name       = module.data.gold_bucket_name
+  gold_bucket_arn        = module.data.gold_bucket_arn
 
   dlq_arn = module.data.dlq_arns["backtest"]
 }

@@ -115,6 +115,16 @@ variable "strategy" {
   }
 }
 
+variable "bronze_bucket_name" {
+  type        = string
+  description = "Bronze bucket (raw JSON): the backtest handler requires it via StorageSettings."
+}
+
+variable "quarantine_bucket_name" {
+  type        = string
+  description = "Quarantine bucket: the backtest handler requires it via StorageSettings."
+}
+
 variable "silver_bucket_name" {
   type        = string
   description = "Silver bucket name."
@@ -278,10 +288,15 @@ resource "aws_lambda_function" "backtest" {
   environment {
     variables = merge(
       {
-        CODE_VERSION  = var.code_version
-        CONFIG_DIR    = "/var/task/config"
-        SILVER_BUCKET = var.silver_bucket_name
-        GOLD_BUCKET   = var.gold_bucket_name
+        CODE_VERSION = var.code_version
+        CONFIG_DIR   = "/var/task/config"
+        # StorageSettings (src/common/config.py) requires all four bucket
+        # names in every handler; backtest included (same gap that broke
+        # ingest/clean/optimizer, fixed 2026-11-28).
+        BRONZE_BUCKET     = var.bronze_bucket_name
+        QUARANTINE_BUCKET = var.quarantine_bucket_name
+        SILVER_BUCKET     = var.silver_bucket_name
+        GOLD_BUCKET       = var.gold_bucket_name
       },
       local.strategy_environment,
     )
