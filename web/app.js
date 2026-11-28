@@ -368,14 +368,20 @@ function renderOps(proposal, monitor, backtest) {
     "Reconciliado",
     monitor && !monitor.notFound ? formatDateTime(monitor.reconciled_at) : "—"
   );
-  const realDrift =
-    monitor && !monitor.notFound ? monitor.live_drift_l1 ?? monitor.drift_l1 : null;
-  add(
-    "Drift cuenta paper real",
-    realDrift === null || realDrift === undefined
-      ? "—"
-      : `${formatPercent(realDrift, 0)} (cuenta sin posiciones)`
-  );
+  const hasLiveMonitor = monitor && !monitor.notFound && monitor.monitor_updated_at;
+  const realDrift = hasLiveMonitor ? monitor.live_drift_l1 ?? monitor.drift_l1 : null;
+  const fallbackDrift =
+    proposal && !proposal.notFound ? proposal.drift_l1 : null;
+  if (hasLiveMonitor && realDrift !== null && realDrift !== undefined) {
+    add("Drift cuenta paper real", formatPercent(realDrift, 0));
+  } else if (fallbackDrift !== null && fallbackDrift !== undefined) {
+    add(
+      "Drift cuenta paper real",
+      `sin snapshot vivo (mercado cerrado); drift de la propuesta: ${formatPercent(fallbackDrift, 0)}`
+    );
+  } else {
+    add("Drift cuenta paper real", "—");
+  }
 }
 
 // --- Orquestación ---------------------------------------------------------------------
