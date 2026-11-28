@@ -4,54 +4,75 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Markowitz Portfolio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=swap"
+  />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!--
-    THESIS: el dashboard es una sala de BI sobre la arquitectura: veredicto
-    del modelo, historico real del portafolio y guia de rebalanceo por
-    simbolo; cada dato nombra la Lambda que lo produjo.
-    OWN-WORLD: panel oscuro (#10141b/#1a212b), acento unico #4c8dff,
-    semantico verde/rojo en deltas y acciones, tabular-nums, Plotly.
-    STORY: el visitante ve la mejora esperada (deltas), el historico de su
-    portafolio demo vs el objetivo del optimizador, el mapa riesgo/retorno
-    contra benchmarks, y exactamente que comprar/vender para llegar a w*.
-    FIRST VIEWPORT: veredicto con deltas + estado de rebalanceo; debajo,
-    historico 252 dias y guia de rebalanceo detallada.
-    FORM: extension del mundo establecido (revision BI aprobada por el
-    usuario, 2026-11-28) con guias modern-web-guidance (Temporal).
+    THESIS: sala de control cuantitativa — el veredicto del modelo manda en
+    el primer viewport con un medidor visual de drift; el resto del BI
+    (historico, guia de rebalanceo, mapa riesgo/retorno) queda un nivel abajo.
+    OWN-WORLD: tinta fria #0b0f16 con niveles de panel color-mix(in oklab),
+    tipografias Manrope (UI) + JetBrains Mono (datos), acento #5b9dff,
+    semantico verde/rojo; sombras en capas suaves, sin neones ni brillos.
+    STORY: el visitante lee el veredicto y cuanto mejora, ve el drift como
+    barra contra el umbral 0.10, explora el historico 252 dias y sabe
+    exactamente que compraria/venderia el executor.
+    FIRST VIEWPORT: header sticky translucido; hero de veredicto (pill +
+    medidor + 4 deltas con divisores); debajo historico y guia.
+    FORM: reemplazo visual del mundo anterior aprobado por el usuario
+    (2026-11-28: "mejora de manera drastica") usando las guias
+    modern-web-guidance (css-layout, typography, visual-effects, motion,
+    calculate-event-differentials, coordinate-global-events).
     FINISH: unreviewed and undocumented is unfinished; this build ends with
     the finish review, the verdict, DESIGN.md, and every shipping raster
     carrying its provenance.
   -->
   <header>
-    <h1>Markowitz Portfolio</h1>
-    <span class="demo-badge">DEMO · holdings simulados, precios reales de Alpaca</span>
+    <h1>Markowitz <span class="brand-thin">Portfolio</span></h1>
+    <span class="demo-badge">DEMO · holdings simulados · precios reales de Alpaca</span>
   </header>
   <main>
     <section id="message" hidden></section>
 
-    <section id="verdict" aria-live="polite">
-      <h2>Veredicto del modelo</h2>
-      <div class="verdict-row" id="verdict-row">
-        <article class="verdict-card">
-          <p class="delta" id="delta-sharpe"><span class="skeleton"></span></p>
-          <p class="delta-label">Δ Sharpe anualizado</p>
-        </article>
-        <article class="verdict-card">
-          <p class="delta" id="delta-return"><span class="skeleton"></span></p>
-          <p class="delta-label">Δ Retorno anualizado</p>
-        </article>
-        <article class="verdict-card">
-          <p class="delta" id="delta-vol"><span class="skeleton"></span></p>
-          <p class="delta-label">Δ Volatilidad anualizada</p>
-        </article>
-        <article class="verdict-card">
-          <p class="delta" id="delta-spy"><span class="skeleton"></span></p>
-          <p class="delta-label">Δ Sharpe frente a SPY</p>
-        </article>
+    <section id="verdict" aria-live="polite" class="verdict">
+      <div class="verdict-head">
+        <h2>Veredicto del modelo</h2>
+        <span class="verdict-pill pending" id="verdict-pill"><span class="skeleton-inline"></span></span>
       </div>
-      <p class="verdict-line" id="verdict-line"><span class="skeleton"></span></p>
+      <div
+        class="meter"
+        role="img"
+        id="meter"
+        aria-label="Distancia del portafolio al objetivo, contra el umbral de rebalanceo"
+      >
+        <span class="meter-mark" id="meter-mark" title="umbral 0.10"></span>
+        <span class="meter-fill" id="meter-fill"></span>
+      </div>
+      <div class="deltas" id="deltas">
+        <div class="delta-item">
+          <p class="delta" id="delta-sharpe"><span class="skeleton-inline"></span></p>
+          <p class="delta-label">Δ Sharpe</p>
+        </div>
+        <div class="delta-item">
+          <p class="delta" id="delta-return"><span class="skeleton-inline"></span></p>
+          <p class="delta-label">Δ Retorno</p>
+        </div>
+        <div class="delta-item">
+          <p class="delta" id="delta-vol"><span class="skeleton-inline"></span></p>
+          <p class="delta-label">Δ Volatilidad</p>
+        </div>
+        <div class="delta-item">
+          <p class="delta" id="delta-spy"><span class="skeleton-inline"></span></p>
+          <p class="delta-label">Δ Sharpe vs SPY</p>
+        </div>
+      </div>
+      <p class="verdict-line" id="verdict-line"><span class="skeleton-inline"></span></p>
     </section>
 
     <section id="portfolio" hidden>
@@ -69,13 +90,14 @@
         optimizador.
       </p>
       <div id="history-chart" class="chart"></div>
+      <div class="summary" id="history-summary"></div>
     </section>
 
     <section id="rebalance-guide" hidden>
       <h2>Guía de rebalanceo</h2>
       <p class="footnote">
-        Qué haría el executor para llevar tu portafolio de donde está a w*:
-        una fila por símbolo, ventas primero.
+        Qué haría el executor para llevar tu portafolio a w*:
+        ventas primero, compras después.
       </p>
       <div id="guide-table"></div>
     </section>
@@ -98,7 +120,7 @@
 
     <section id="ops" class="ops">
       <h2>Operación</h2>
-      <dl class="stats" id="ops-stats"><dd class="skeleton"></dd></dl>
+      <dl class="stats" id="ops-stats"><dd class="skeleton-inline"></dd></dl>
       <p class="footnote" id="next-run-line"></p>
     </section>
 
