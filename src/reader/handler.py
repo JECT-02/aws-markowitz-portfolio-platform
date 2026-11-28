@@ -26,7 +26,7 @@ from common.secrets import SecretsSettings
 from common.storage import S3Storage
 from optimizer.core.models import Proposal
 from reader.core.models import BacktestReport, MonitorSnapshot
-from reader.core.prices import AlpacaPriceFeed, PriceQuote
+from reader.core.prices import AlpacaPriceFeed, HistoricalPrices, PriceQuote
 from reader.core.repository import (
     DynamoCurrentState,
     DynamoMonitorHistory,
@@ -68,6 +68,8 @@ class ReaderRunner(Protocol):
 
 class PriceFeedRunner(Protocol):
     def fetch(self, symbols: list[str]) -> PriceQuote: ...
+
+    def fetch_history(self, symbols: list[str], days: int) -> HistoricalPrices: ...
 
 
 def handler(event: Mapping[str, Any], _context: object | None = None) -> dict[str, Any]:
@@ -160,20 +162,45 @@ def _build_price_feed(runtime: RuntimeSettings) -> PriceFeedRunner | None:
 
 def _get_prices(
     event: Mapping[str, Any], deps: ReaderRunner, feed: PriceFeedRunner, run_date: date | None
-) -> PriceQuote:
-    """Resolve the symbol list and fetch one latest price per symbol.
+) -> Any:
+    """Resolve the symbol list and fetch prices (latest or history mode).
 
     Without ``symbols`` the universe comes from the latest proposal weights,
     so the demo always quotes the assets the optimizer actually uses; no
     ticker list is hardcoded in the code (AGENTS.md section 3).
+    ``?history=252`` switches to adjusted daily closes for that window.
     """
-    symbols = _parse_symbols(event.get("queryStringParameters"))
+    parameters = event.get("queryStringParameters")
+    history = _parse_history_days(parameters)
+    symbols = _parse_symbols(parameters)
     if symbols is None:
         proposal = deps.get_proposal(run_date)
         symbols = sorted(proposal.weights)
         if not symbols:
             raise NotFoundError("no proposal is available to derive symbols from")
+    if history is not None:
+        return feed.fetch_history(symbols, history)
     return feed.fetch(symbols)
+
+
+def _parse_history_days(parameters: Mapping[str, Any] | None) -> int | None:
+    """Validate the optional ``history`` window (calendar/trading days).
+
+    Returns None when absent (latest-price mode); raises DataValidationError
+    outside 5..400 so the Lambda timeout can never be exceeded.
+    """
+    if parameters is None:
+        return None
+    raw = parameters.get("history")
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        days = int(str(raw).strip())
+    except ValueError as exc:
+        raise DataValidationError("history must be an integer") from exc
+    if not 5 <= days <= 400:
+        raise DataValidationError("history must be between 5 and 400 days")
+    return days
 
 
 def _parse_symbols(parameters: Mapping[str, Any] | None) -> list[str] | None:

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from alpaca.common.exceptions import APIError
-from alpaca.data.enums import DataFeed
+from alpaca.data.enums import Adjustment, DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
-from alpaca.data.requests import StockLatestTradeRequest
+from alpaca.data.requests import StockBarsRequest, StockLatestTradeRequest
+from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 from pydantic import BaseModel, Field
 
 from common.errors import BrokerError
@@ -26,6 +27,24 @@ class PriceQuote(BaseModel):
 
     prices: dict[str, float] = Field(min_length=1)
     as_of: str
+    feed: str
+
+
+class PricePoint(BaseModel):
+    """One adjusted daily close."""
+
+    model_config = {"frozen": True}
+
+    date: str
+    close: float
+
+
+class HistoricalPrices(BaseModel):
+    """Adjusted daily closes per symbol over the requested window."""
+
+    model_config = {"frozen": True}
+
+    closes: dict[str, list[PricePoint]] = Field(min_length=1)
     feed: str
 
 
@@ -76,3 +95,45 @@ class AlpacaPriceFeed:
             as_of=datetime.now(UTC).isoformat(),
             feed=self._feed.value,
         )
+
+    def fetch_history(self, symbols: list[str], days: int) -> HistoricalPrices:
+        """Return adjusted daily closes for every symbol over ``days`` days.
+
+        Preconditions: ``symbols`` non-empty and validated; ``days`` within
+        5..400 (the Lambda timeout bounds the payload).
+        Postconditions: every symbol carries at least one close; a provider
+        failure raises BrokerError (never a silent gap).
+        """
+        if not 5 <= days <= 400:
+            raise BrokerError("history window must be between 5 and 400 days")
+        # Calendar-day padding so 252 trading days fit inside the range.
+        calendar_days = int(days * 7 / 5) + 10
+        end = datetime.now(UTC) + timedelta(days=1)
+        start = datetime.now(UTC) - timedelta(days=calendar_days)
+        request = StockBarsRequest(
+            symbol_or_symbols=symbols,
+            timeframe=TimeFrame(amount=1, unit=TimeFrameUnit.Day),
+            adjustment=Adjustment.ALL,
+            start=start,
+            end=end,
+            feed=self._feed,
+        )
+        try:
+            bars = self._data.get_stock_bars(request)
+        except APIError as exc:
+            raise BrokerError("alpaca bars request failed") from exc
+        data = getattr(bars, "data", {}) if not isinstance(bars, dict) else bars
+        closes: dict[str, list[PricePoint]] = {}
+        for symbol in symbols:
+            series = list(data.get(symbol, [])) if isinstance(data, dict) else []
+            if not series:
+                raise BrokerError(f"alpaca returned no bars for {symbol}")
+            points = [
+                PricePoint(date=bar.timestamp.date().isoformat(), close=float(bar.close))
+                for bar in series
+            ]
+            valid = [point for point in points if point.close > 0.0 and math.isfinite(point.close)]
+            if not valid:
+                raise BrokerError(f"alpaca returned unusable closes for {symbol}")
+            closes[symbol] = valid
+        return HistoricalPrices(closes=closes, feed=self._feed.value)

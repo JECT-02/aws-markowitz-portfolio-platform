@@ -12,7 +12,7 @@ import pytest
 from moto import mock_aws
 
 from common.errors import BrokerError
-from reader.core.prices import PriceQuote
+from reader.core.prices import HistoricalPrices, PricePoint, PriceQuote
 from reader.handler import ReaderDependencies, build_dependencies, run_reader
 
 BUCKET = "gold-test"
@@ -211,6 +211,7 @@ class _FakePriceFeed:
 
     def __init__(self, fail: bool = False) -> None:
         self.requested: list[list[str]] = []
+        self.history_requested: list[tuple[list[str], int]] = []
         self._fail = fail
 
     def fetch(self, symbols: list[str]) -> Any:
@@ -220,6 +221,15 @@ class _FakePriceFeed:
         return PriceQuote(
             prices={symbol: 100.0 + index for index, symbol in enumerate(symbols)},
             as_of="2025-02-03T22:00:00+00:00",
+            feed="iex",
+        )
+
+    def fetch_history(self, symbols: list[str], days: int) -> Any:
+        if self._fail:
+            raise BrokerError("alpaca bars request failed")
+        self.history_requested.append((list(symbols), days))
+        return HistoricalPrices(
+            closes={symbol: [PricePoint(date="2025-01-31", close=101.0)] for symbol in symbols},
             feed="iex",
         )
 
@@ -258,3 +268,29 @@ def test_get_prices_maps_broker_failure_to_502(environment: None) -> None:
     response = run_reader(_event("GET /prices"), _deps_with_prices(_FakePriceFeed(fail=True)))
     assert response["statusCode"] == 502
     assert _body(response)["message"] == "price feed unavailable"
+
+
+def test_get_prices_history_returns_closes(environment: None) -> None:
+    feed = _FakePriceFeed()
+    response = run_reader(_event("GET /prices", {"history": "252"}), _deps_with_prices(feed))
+    assert response["statusCode"] == 200
+    body = _body(response)
+    assert body["feed"] == "iex"
+    assert body["closes"]["SPY"] == [{"date": "2025-01-31", "close": 101.0}]
+    assert feed.history_requested == [(["QQQ", "SPY"], 252)]
+
+
+def test_get_prices_history_rejects_out_of_range(environment: None) -> None:
+    response = run_reader(
+        _event("GET /prices", {"history": "5000"}), _deps_with_prices(_FakePriceFeed())
+    )
+    assert response["statusCode"] == 400
+    assert "between 5 and 400" in _body(response)["message"]
+
+
+def test_get_prices_history_rejects_non_numeric(environment: None) -> None:
+    response = run_reader(
+        _event("GET /prices", {"history": "mucho"}), _deps_with_prices(_FakePriceFeed())
+    )
+    assert response["statusCode"] == 400
+    assert "integer" in _body(response)["message"]
