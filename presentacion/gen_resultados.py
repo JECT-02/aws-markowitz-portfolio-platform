@@ -42,20 +42,20 @@ rows = [
 ]
 cols = ["Sharpe", "Retorno an.", "Vol. an.", "Sortino", "DD max.", "Calmar"]
 
-fig, ax = plt.subplots(figsize=(9.5, 3.2), dpi=220)
+fig, ax = plt.subplots(figsize=(6.2, 2.9), dpi=220)
 ax.axis("off")
 table = ax.table(
     cellText=[
         [name]
         + [
             f"{metrics[key][field]:.4f}"
-            for field in ("sharpe_ratio", "annualized_return", "annualized_volatility", "sortino_ratio", "max_drawdown", "calmar_ratio")
+            for field in ("sharpe_ratio", "annualized_return", "annualized_volatility")
         ]
         for name, key in rows
     ],
-    colLabels=["Asignacion", "Sharpe", "Ret. an.", "Vol. an.", "Sortino", "DD max.", "Calmar"],
+    colLabels=["Asignacion", "Sharpe", "Ret. an.", "Vol. an."],
     cellLoc="center",
-    colWidths=[0.24, 0.127, 0.127, 0.127, 0.127, 0.127, 0.125],
+    colWidths=[0.34, 0.22, 0.22, 0.22],
     loc="center",
 )
 table.auto_set_font_size(False)
@@ -73,7 +73,7 @@ for (row, col), cell in table.get_celld().items():
         cell.PAD = 0.03
 # Destacar la fila del optimizado con borde grueso.
 optimizer_row = 3
-for col in range(7):
+for col in range(4):
     cell = table[(optimizer_row, col)]
     cell.set_edgecolor("black")
     cell.set_linewidth(1.8)
